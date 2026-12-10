@@ -59,6 +59,8 @@ declare global {
       cancel(): Promise<void>
       catalog(): Promise<Record<string, unknown>>
       runFlow(prompt: Record<string, unknown>): Promise<FlowRun>
+      openFlow(): Promise<{ name: string; bytes: Uint8Array } | null>
+      saveFlow(name: string, content: unknown): Promise<string | null>
       reveal(file: string): Promise<void>
       copy(file: string): Promise<void>
       openModelsFolder(kind: 'checkpoints' | 'loras'): Promise<void>

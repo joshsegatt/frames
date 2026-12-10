@@ -3,8 +3,10 @@
 // Sem React e sem Electron, para rodar nos testes com `node --test`.
 
 /**
- * @typedef {{ kind: 'int' | 'float' | 'text' | 'bool' | 'combo', default: unknown, min?: number, max?: number, step?: number, multiline?: boolean, options?: string[] }} Widget
- * @typedef {{ name: string, optional: boolean, link?: string, widget?: Widget }} InputDef
+ * @typedef {{ kind: 'int' | 'float' | 'text' | 'bool' | 'combo' | 'color' | 'raw', accepts: string, default: unknown, min?: number, max?: number, step?: number,
+ *   multiline?: boolean, options?: string[], control?: boolean, socketless?: boolean }} Widget
+ * @typedef {{ type: string, names: string[], min: number }} Grow
+ * @typedef {{ name: string, optional: boolean, link?: string, widget?: Widget, dynamic?: Record<string, InputDef[]>, grow?: Grow }} InputDef
  * @typedef {{ name: string, type: string }} OutputDef
  * @typedef {{ type: string, title: string, category: string, description: string, outputNode: boolean, inputs: InputDef[], outputs: OutputDef[] }} NodeDef
  * @typedef {Record<string, NodeDef>} Catalog
@@ -16,26 +18,70 @@
 // O motor fala em nome próprio em textos e no prefixo padrão dos arquivos; no Frames o nome é Frames.
 const rebrand = (/** @type {unknown} */ s) => String(s ?? '').replace(/ComfyUI/g, 'Frames')
 
-/** @param {any} spec @returns {Pick<InputDef, 'link' | 'widget'>} */
-function parseInput(spec) {
+const typeOf = (/** @type {any} */ spec) => (Array.isArray(spec?.[0]) ? 'COMBO' : String(spec?.[0] ?? '*'))
+
+/**
+ * Uma entrada do catálogo. Nomes aninhados seguem o motor: "formato.codec" dentro de um combo dinâmico,
+ * "values.a" num campo que cresce.
+ * @param {string} name @param {boolean} optional @param {any} spec
+ * @returns {InputDef}
+ */
+function parseInput(name, optional, spec) {
   const [type, opts = {}] = Array.isArray(spec) ? spec : [spec]
-  if (Array.isArray(type)) return { widget: { kind: 'combo', options: type.map(String), default: opts.default ?? type[0] ?? '' } }
+  const base = { name, optional }
+  if (Array.isArray(type)) return { ...base, widget: { kind: 'combo', accepts: 'COMBO', options: type.map(String), default: opts.default ?? type[0] ?? '' } }
   if (type === 'COMBO') {
     const options = (opts.options ?? []).map(String)
-    return { widget: { kind: 'combo', options, default: opts.default ?? options[0] ?? '' } }
+    return { ...base, widget: { kind: 'combo', accepts: 'COMBO', options, default: opts.default ?? options[0] ?? '' } }
   }
-  if (opts.forceInput) return { link: String(type) }
+  if (type === 'COMFY_DYNAMICCOMBO_V3') {
+    // Combo cuja opção escolhida revela campos próprios.
+    const options = opts.options ?? []
+    const keys = options.map((/** @type {any} */ o) => String(o.key))
+    const dynamic = Object.fromEntries(options.map((/** @type {any} */ o) => [String(o.key), parseInputs(o.inputs ?? {}, undefined, `${name}.`)]))
+    return { ...base, widget: { kind: 'combo', accepts: 'COMBO', options: keys, default: opts.default ?? keys[0] ?? '' }, dynamic }
+  }
+  if (type === 'COMFY_AUTOGROW_V3') {
+    // Número variável de entradas iguais: aparece uma livre a mais conforme se liga.
+    const t = opts.template ?? {}
+    const names = t.names ?? Array.from({ length: t.max ?? 10 }, (_, i) => `${t.prefix ?? ''}${i}`)
+    const tmpl = Object.values({ ...t.input?.required, ...t.input?.optional })[0]
+    return { ...base, grow: { type: tmpl ? typeOf(tmpl) : '*', names: names.map((/** @type {string} */ n) => `${name}.${n}`), min: t.min ?? 1 } }
+  }
+  if (type === 'COMFY_MATCHTYPE_V3') return { ...base, link: String(opts.template?.allowed_types ?? '*') }
+  if (opts.forceInput) return { ...base, link: String(type) }
   // Limites do motor podem passar do inteiro seguro do JavaScript (seed até 2^64).
   const clamp = (/** @type {unknown} */ n) => (typeof n === 'number' ? Math.max(Math.min(n, Number.MAX_SAFE_INTEGER), -Number.MAX_SAFE_INTEGER) : undefined)
   if (type === 'INT' || type === 'FLOAT') {
     const min = clamp(opts.min)
     const max = clamp(opts.max)
     const step = typeof opts.step === 'number' ? opts.step : type === 'INT' ? 1 : 0.01
-    return { widget: { kind: type === 'INT' ? 'int' : 'float', default: clamp(opts.default) ?? min ?? 0, min, max, step } }
+    // control_after_generate: o editor do ComfyUI guarda um valor extra logo depois ("randomize"), que precisa ser pulado ao importar.
+    return { ...base, widget: { kind: type === 'INT' ? 'int' : 'float', accepts: type, default: clamp(opts.default) ?? min ?? 0, min, max, step, control: !!opts.control_after_generate } }
   }
-  if (type === 'STRING') return { widget: { kind: 'text', default: rebrand(opts.default), multiline: !!opts.multiline } }
-  if (type === 'BOOLEAN') return { widget: { kind: 'bool', default: !!opts.default } }
-  return { link: String(type) }
+  if (type === 'STRING') return { ...base, widget: { kind: 'text', accepts: 'STRING', default: rebrand(opts.default), multiline: !!opts.multiline } }
+  if (type === 'BOOLEAN') return { ...base, widget: { kind: 'bool', accepts: 'BOOLEAN', default: !!opts.default } }
+  // Campos especiais do motor (cor, curva, recorte...): têm valor próprio, não são ligação.
+  if ('socketless' in opts || 'default' in opts) {
+    return { ...base, widget: { kind: type === 'COLOR' ? 'color' : 'raw', accepts: String(type), default: opts.default ?? null, socketless: !!opts.socketless } }
+  }
+  return { ...base, link: String(type) }
+}
+
+/**
+ * @param {{ required?: Record<string, any>, optional?: Record<string, any> }} specs
+ * @param {{ required?: string[], optional?: string[] } | undefined} order
+ * @param {string} prefix
+ * @returns {InputDef[]}
+ */
+function parseInputs(specs, order, prefix = '') {
+  /** @type {InputDef[]} */
+  const inputs = []
+  for (const section of /** @type {const} */ (['required', 'optional'])) {
+    const sec = specs?.[section] ?? {}
+    for (const id of order?.[section] ?? Object.keys(sec)) if (id in sec) inputs.push(parseInput(`${prefix}${id}`, section === 'optional', sec[id]))
+  }
+  return inputs
 }
 
 /**
@@ -47,28 +93,47 @@ export function parseCatalog(info) {
   /** @type {Catalog} */
   const catalog = {}
   for (const [type, def] of Object.entries(info)) {
-    /** @type {InputDef[]} */
-    const inputs = []
-    for (const section of /** @type {const} */ (['required', 'optional'])) {
-      const specs = def.input?.[section] ?? {}
-      const order = def.input_order?.[section] ?? Object.keys(specs)
-      for (const name of order) if (name in specs) inputs.push({ name, optional: section === 'optional', ...parseInput(specs[name]) })
-    }
     catalog[type] = {
       type,
       title: rebrand(def.display_name || type),
       category: String(def.category ?? ''),
       description: rebrand(def.description),
       outputNode: !!def.output_node,
-      inputs,
+      inputs: parseInputs(def.input ?? {}, def.input_order),
       outputs: (def.output ?? []).map((/** @type {unknown} */ t, /** @type {number} */ i) => ({ name: String(def.output_name?.[i] ?? t), type: Array.isArray(t) ? 'COMBO' : String(t) })),
     }
   }
   return catalog
 }
 
-/** Valores iniciais dos campos de um nó. @param {NodeDef} def */
-export const defaultValues = def => Object.fromEntries(def.inputs.filter(i => i.widget).map(i => [i.name, /** @type {Widget} */ (i.widget).default]))
+/**
+ * As entradas que existem agora num nó: campos revelados pela opção escolhida em cada combo dinâmico,
+ * e, num campo que cresce, as entradas ligadas mais uma livre.
+ * @param {InputDef[]} inputs @param {Record<string, unknown>} values @param {Set<string>} [connected]
+ * @returns {InputDef[]}
+ */
+export function activeInputs(inputs, values, connected = new Set()) {
+  /** @type {InputDef[]} */
+  const out = []
+  for (const input of inputs) {
+    if (input.grow) {
+      const { names, min, type } = input.grow
+      const last = names.reduce((at, n, k) => (connected.has(n) ? k : at), -1)
+      const count = Math.min(names.length, Math.max(min, last + 2))
+      names.slice(0, count).forEach((name, k) => out.push({ name, optional: input.optional || k >= min, link: type }))
+      continue
+    }
+    out.push(input)
+    if (input.dynamic) out.push(...activeInputs(input.dynamic[String(values[input.name] ?? input.widget?.default)] ?? [], values, connected))
+  }
+  return out
+}
+
+/** Valores iniciais dos campos de um nó (inclusive os revelados pelas opções padrão). @param {NodeDef} def */
+export const defaultValues = def => Object.fromEntries(activeInputs(def.inputs, {}).flatMap(i => (i.widget ? [[i.name, i.widget.default]] : [])))
+
+/** Tipo que uma entrada aceita por ligação, ou nada (campo sem ponto de ligação). @param {InputDef} i */
+export const inputType = i => i.link ?? (i.widget && !i.widget.socketless ? i.widget.accepts : undefined)
 
 /**
  * Dois tipos se ligam quando são iguais, quando um deles é "*" (qualquer), ou quando a entrada aceita uma lista "A,B".
@@ -108,13 +173,12 @@ export function toPrompt(nodes, edges, catalog) {
     }
     /** @type {Record<string, unknown>} */
     const inputs = {}
-    for (const input of def.inputs) {
-      if (input.widget) {
-        inputs[input.name] = node.values[input.name] ?? input.widget.default
-        continue
-      }
+    const connected = new Set(edges.filter(e => e.target === id).map(e => e.targetHandle.slice(2)))
+    for (const input of activeInputs(def.inputs, node.values, connected)) {
+      // Campo também aceita ligação: com ligação, o valor vem do outro nó.
       const edge = edges.find(e => e.target === id && e.targetHandle === `i:${input.name}`)
       if (edge) inputs[input.name] = [edge.source, Number(edge.sourceHandle.slice(1))]
+      else if (input.widget) inputs[input.name] = node.values[input.name] ?? input.widget.default
       else if (!input.optional) errors[id] ??= `Falta ligar a entrada "${input.name}".`
     }
     prompt[id] = { class_type: node.type, inputs }
@@ -128,8 +192,9 @@ export function toPrompt(nodes, edges, catalog) {
  */
 export function nodeHeight(def) {
   if (!def) return 120
-  const ports = Math.max(def.inputs.filter(i => i.link).length, def.outputs.length)
-  const fields = def.inputs.filter(i => i.widget)
+  const active = activeInputs(def.inputs, {})
+  const ports = Math.max(active.filter(i => i.link).length, def.outputs.length)
+  const fields = active.filter(i => i.widget)
   const multiline = fields.filter(i => i.widget?.kind === 'text' && i.widget.multiline).length
   return 40 + (ports ? ports * 26 + 16 : 0) + (fields.length ? fields.length * 36 + 20 : 0) + multiline * 60 + (def.outputNode ? 220 : 0)
 }
@@ -149,6 +214,23 @@ export function fromPrompt(prompt, catalog) {
       }
     }
   }
+  /** @type {FlowNode[]} */
+  const nodes = Object.entries(prompt).map(([id, { class_type, inputs }]) => {
+    const def = catalog[class_type]
+    /** @type {Record<string, unknown>} */
+    const values = def ? defaultValues(def) : {}
+    for (const [name, value] of Object.entries(inputs)) if (!Array.isArray(value)) values[name] = value
+    return { id, type: class_type, position: { x: 0, y: 0 }, values }
+  })
+  return { nodes: layout(nodes, edges, catalog), edges }
+}
+
+/**
+ * Põe os nós em colunas pela profundidade no grafo, empilhados sem sobrepor.
+ * @param {FlowNode[]} nodes @param {FlowEdge[]} edges @param {Catalog} catalog
+ * @returns {FlowNode[]}
+ */
+export function layout(nodes, edges, catalog) {
   /** @type {Map<string, number>} */
   const depth = new Map()
   /** @type {(id: string, seen?: Set<string>) => number} */
@@ -165,15 +247,11 @@ export function fromPrompt(prompt, catalog) {
   }
   /** @type {Map<number, number>} */
   const rowY = new Map()
-  const nodes = Object.entries(prompt).map(([id, { class_type, inputs }]) => {
-    const d = depthOf(id)
+  return nodes.map(n => {
+    const d = depthOf(n.id)
     const y = rowY.get(d) ?? 0
-    const def = catalog[class_type]
-    rowY.set(d, y + nodeHeight(def) + 32)
-    /** @type {Record<string, unknown>} */
-    const values = def ? defaultValues(def) : {}
-    for (const [name, value] of Object.entries(inputs)) if (!Array.isArray(value)) values[name] = value
-    return { id, type: class_type, position: { x: d * 340, y }, values }
+    rowY.set(d, y + nodeHeight(catalog[n.type]) + 32)
+    return { ...n, position: { x: d * 340, y } }
   })
-  return { nodes, edges }
 }
+

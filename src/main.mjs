@@ -1,6 +1,6 @@
 // @ts-check
-import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, net, protocol, shell } from 'electron'
-import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, protocol, shell } from 'electron'
+import { existsSync, mkdirSync, readFileSync, statfsSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { checkpoints, options, runGraph, txt2img } from './engine/client.mjs'
@@ -27,6 +27,17 @@ const outputFile = (/** @type {unknown} */ name) => path.join(outputDir, path.ba
 // Amostradores oferecidos na interface: nome do motor e o agendador que combina com ele.
 /** @type {Record<string, [string, string]>} */
 const SAMPLERS = { balanced: ['dpmpp_2m', 'karras'], detailed: ['dpmpp_2m_sde', 'karras'], creative: ['euler_ancestral', 'normal'], fast: ['euler', 'simple'] }
+
+/**
+ * Grava novas entradas no topo do histórico. O motor reaproveita resultado idêntico e devolve o mesmo arquivo:
+ * a entrada antiga desse arquivo sai, para não aparecer duas vezes.
+ * @param {Entry[]} entries
+ */
+function addHistory(entries) {
+  const files = new Set(entries.map(e => e.file))
+  // shortcut: histórico num JSON único, limitado a 500 itens; trocar por banco quando houver projetos e busca.
+  writeFileSync(historyFile, JSON.stringify([...entries, ...readHistory().filter(e => !files.has(e.file))].slice(0, 500)))
+}
 
 /** @returns {Entry[]} */
 function readHistory() {
@@ -131,8 +142,7 @@ ipcMain.handle('frames:generate', async (_e, input) => {
   // Em lote, o motor usa a mesma seed e muda o ruído por posição; cada imagem guarda a seed do pedido.
   /** @type {Entry[]} */
   const entries = images.map(image => ({ file: image.filename, prompt, seed, steps, cfg, width, height, model: ckpt, seconds, at: Date.now() }))
-  // shortcut: histórico num JSON único, limitado a 500 itens; trocar por banco quando houver projetos e busca.
-  writeFileSync(historyFile, JSON.stringify([...entries, ...readHistory()].slice(0, 500)))
+  addHistory(entries)
   return entries
 })
 
@@ -210,7 +220,7 @@ ipcMain.handle('frames:run-flow', async (_e, prompt) => {
       }
       return { node: img.node, src: `data:image/png;base64,${img.bytes.toString('base64')}` }
     })
-    if (saved.length) writeFileSync(historyFile, JSON.stringify([...saved, ...readHistory()].slice(0, 500)))
+    if (saved.length) addHistory(saved)
     return { ok: true, results, saved, seconds }
   } catch (err) {
     const e = /** @type {Error & { nodeErrors?: Record<string, string> }} */ (err)
@@ -218,6 +228,37 @@ ipcMain.handle('frames:run-flow', async (_e, prompt) => {
   } finally {
     send('frames:node', null)
   }
+})
+
+// Abrir e salvar fluxos. O conteúdo é lido e interpretado pelo editor; aqui só o arquivo.
+ipcMain.handle('frames:flow-open', async () => {
+  if (!win) return null
+  const res = await dialog.showOpenDialog(win, {
+    title: 'Abrir fluxo',
+    properties: ['openFile'],
+    filters: [{ name: 'Fluxos (Frames, ComfyUI, imagem com fluxo)', extensions: ['frames', 'json', 'png'] }],
+  })
+  const file = res.filePaths[0]
+  if (res.canceled || !file) return null
+  if (statSync(file).size > 50 * 2 ** 20) throw new Error('Arquivo grande demais para ser um fluxo.')
+  return { name: path.basename(file), bytes: readFileSync(file) }
+})
+
+ipcMain.handle('frames:flow-save', async (_e, name, content) => {
+  if (!win) return null
+  if (content?.format !== 'frames-flow' || !Array.isArray(content.nodes)) throw new Error('Fluxo inválido.')
+  const text = JSON.stringify(content, null, 2)
+  if (text.length > 20 * 2 ** 20) throw new Error('Fluxo grande demais.')
+  // Nome vem do editor: sem caracteres que o Windows recusa em arquivo.
+  const safe = String(name ?? '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim().slice(0, 80) || 'Fluxo'
+  const res = await dialog.showSaveDialog(win, {
+    title: 'Salvar fluxo',
+    defaultPath: path.join(app.getPath('documents'), `${safe}.frames`),
+    filters: [{ name: 'Fluxo do Frames', extensions: ['frames'] }],
+  })
+  if (res.canceled || !res.filePath) return null
+  writeFileSync(res.filePath, text)
+  return path.basename(res.filePath).replace(/\.frames$/i, '')
 })
 
 ipcMain.handle('frames:reveal', (_e, name) => shell.showItemInFolder(outputFile(name)))

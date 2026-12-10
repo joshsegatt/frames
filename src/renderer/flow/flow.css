@@ -381,3 +381,77 @@
   padding: 16px 12px;
   color: var(--text-3);
 }
+
+/* Abrir, salvar e nome do fluxo */
+
+.flow-name {
+  width: 150px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 99px;
+  outline: 0;
+  background: var(--well);
+  box-shadow: var(--well-shadow);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+.flow-name:focus-visible {
+  box-shadow: var(--well-shadow), 0 0 0 1px var(--accent);
+}
+.flow-sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 2px;
+  background: var(--line);
+}
+
+.flow-drop {
+  position: absolute;
+  z-index: 20;
+  inset: 10px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-l);
+  border: 2px dashed rgb(255 106 26 / 0.7);
+  background: rgb(0 0 0 / 0.55);
+  font-size: 18px;
+  font-weight: 650;
+  pointer-events: none;
+}
+
+/* Campo que aceita ligação: ponto na borda do nó; ligado, o campo mostra de onde vem. */
+.fnode-field {
+  position: relative;
+}
+.fnode .fnode-field .react-flow__handle-left {
+  left: -18px;
+  width: 10px;
+  height: 10px;
+  opacity: 0.55;
+}
+.fnode:hover .fnode-field .react-flow__handle-left,
+.fnode .fnode-field .react-flow__handle-left.connectingto {
+  opacity: 1;
+}
+.fnode-linked {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.04);
+  color: var(--text-3);
+  font-style: normal;
+}
+.fnode-field[data-kind='raw'] {
+  grid-template-columns: 1fr;
+}
+.fnode-field input[type='color'] {
+  justify-self: start;
+  width: 48px;
+  height: 26px;
+  padding: 2px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--well);
+  box-shadow: var(--well-shadow);
+}

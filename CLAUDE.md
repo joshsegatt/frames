@@ -9,6 +9,7 @@ App desktop (Electron) de geração de imagem e vídeo. Código aberto, GPL-3.0.
 - **Interface**: própria do Frames (React + Vite em `src/renderer`). Lateral com Início, Histórico, Favoritos e Modelos; abas Imagem, Vídeo e Fluxo.
 - **Editor de nós (aba Fluxo)**: próprio, em `src/renderer/flow/`, sobre o React Flow (MIT). O catálogo vem do `/object_info` do motor; a conversão editor <-> pedido do motor é pura e testada em `graph.mjs`. O motor só executa: a interface web dele não aparece em lugar nenhum.
 - Imagens geradas são servidas ao renderer por `frames://output/<arquivo>`; o histórico fica em `<FRAMES_HOME>/data/frames-history.json`.
+- **Abrir e salvar fluxos** (`src/renderer/flow/import.mjs`): abre o formato do Frames (`.frames`), o `.json` do editor do ComfyUI (subgrafos viram nós normais; Reroute, PrimitiveNode, notas e nós desligados são resolvidos) e o pedido de API, inclusive dentro de uma imagem `.png`. Os testes usam modelos reais do motor em `test/fixtures/comfy`.
 - A ponte do preload é `window.api` (`window.frames` é propriedade nativa do navegador).
 - Marca: o usuário não deve ver o nome ComfyUI no app. Textos vindos do motor passam por `rebrand` (`graph.mjs`). A atribuição exigida pela GPL-3 fica em `NOTICE.md`.
 - Nunca editar arquivos dentro de `<FRAMES_HOME>/engine`: atualizar o motor é trocar a tag.

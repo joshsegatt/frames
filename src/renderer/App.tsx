@@ -208,7 +208,7 @@ export function App() {
         seed: seed === '' ? null : Number(seed),
         lora: lora ? { name: lora, strength: loraStrength } : null,
       })
-      setHistory(list => [...entries, ...list])
+      setHistory(list => [...entries, ...list.filter(e => !entries.some(n => n.file === e.file))])
       transition(() => setCurrent(entries[0]))
     } catch (err) {
       setError(message(err))
@@ -366,7 +366,7 @@ export function App() {
             <p className="log">{log}</p>
           </div>
         ) : view === 'flow' ? (
-          <FlowEditor models={boot.models} onSaved={entries => setHistory(list => [...entries, ...list])} />
+          <FlowEditor models={boot.models} onSaved={entries => setHistory(list => [...entries, ...list.filter(e => !entries.some(n => n.file === e.file))])} />
         ) : view === 'video' ? (
           <div className="notice art">
             <img src={heroArt} alt="" />

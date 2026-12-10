@@ -3,6 +3,9 @@
 import { spawn } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import electron from 'electron'
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { enginePaths, framesHome } from '../src/engine/install.mjs'
 
 const PORT = 9333
 const PROMPTS = ['portrait of a red fox in the snow, soft morning light, wildlife photo', 'a small wooden cabin by a mountain lake at dawn, mist, landscape photo']
@@ -26,7 +29,7 @@ async function connect(target) {
       pending.set(id, msg => (msg.error ? fail(new Error(msg.error.message)) : ok(msg.result)))
       ws.send(JSON.stringify({ id, method, params }))
     })
-  const js = async expression => (await cdp('Runtime.evaluate', { expression, returnByValue: true })).result.value
+  const js = async expression => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value
   const shot = async name => {
     const { data } = await cdp('Page.captureScreenshot', { format: 'png' })
     writeFileSync(`.verify/${name}.png`, Buffer.from(data, 'base64'))
@@ -132,6 +135,9 @@ try {
   // Modo Fluxo: editor de nós do próprio Frames, dentro da página.
   await js('document.querySelectorAll(".top .tabs button")[2].click()')
   await waitFor('nós do editor', 'document.querySelectorAll(".react-flow__node").length >= 7', 60)
+  // O editor reabre o último fluxo usado; o teste parte sempre do fluxo padrão.
+  await js('[...document.querySelectorAll(".flow-bar .btn")].find(b => b.innerText.includes("Fluxo padrão")).click()')
+  await waitFor('fluxo padrão', 'document.querySelectorAll(".react-flow__node").length === 7', 10)
   await waitFor('ligações do editor', 'document.querySelectorAll(".react-flow__edge").length >= 9', 10)
   await sleep(800)
   console.log('fluxo:', await js('document.querySelectorAll(".react-flow__node").length'), 'nós,', await js('document.querySelectorAll(".react-flow__edge").length'), 'ligações | texto ComfyUI visível:', await js('/comfyui/i.test(document.body.innerText) ? "sim" : "nenhum"'))
@@ -173,6 +179,45 @@ try {
   await sleep(1200)
   console.log('fluxo executado:', await js('document.querySelector(".flow-note")?.innerText'))
   await shot('12-fluxo-resultado')
+
+  // Abrir fluxos soltando arquivos no editor: .json do ComfyUI (simples e com subgrafo) e .png gerado pelo Frames.
+  const dropText = (name, text) =>
+    js(`(() => {
+      const dt = new DataTransfer()
+      dt.items.add(new File([${JSON.stringify(text)}], ${JSON.stringify(name)}, { type: 'application/json' }))
+      document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
+    })()`)
+  const note = () => js('document.querySelector(".flow-note")?.innerText ?? ""')
+  const templates = path.join(enginePaths(framesHome()).engine, '.venv', 'Lib', 'site-packages', 'comfyui_workflow_templates_json', 'templates')
+  if (!existsSync(templates)) throw new Error('Modelos de fluxo do motor não encontrados em ' + templates)
+  for (const [file, shotName] of [['image_sdxl_simple.json', '15-abrir-comfy'], ['image_z_image_turbo.json', '16-abrir-subgrafo']]) {
+    await dropText(file, readFileSync(path.join(templates, file), 'utf8'))
+    await waitFor('fluxo aberto: ' + file, 'document.querySelector(".flow-note")?.innerText.includes("aberto")', 10)
+    await sleep(900)
+    console.log('abrir', file, '->', await note(), '| nome:', await js('document.querySelector(".flow-name").value'))
+    await shot(shotName)
+  }
+
+  // Imagem do próprio Frames traz o pedido dentro: abre e executa de novo.
+  const last = JSON.parse(readFileSync(path.join(enginePaths(framesHome()).data, 'frames-history.json'), 'utf8'))[0].file
+  // A página não pode buscar frames:// (só imagens vêm de lá); os bytes vão do disco direto para o arquivo solto.
+  const b64 = readFileSync(path.join(enginePaths(framesHome()).data, 'output', last)).toString('base64')
+  await js(`(() => {
+    const bytes = Uint8Array.from(atob('${b64}'), c => c.charCodeAt(0))
+    const dt = new DataTransfer()
+    dt.items.add(new File([bytes], ${JSON.stringify(last)}, { type: 'image/png' }))
+    document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
+  })()`)
+  await sleep(1500)
+  console.log('nota após soltar a imagem:', await note())
+  await waitFor('fluxo aberto da imagem', 'document.querySelector(".flow-note")?.innerText.includes("formato de API")', 10)
+  console.log('abrir', last, '->', await note())
+  await sleep(900)
+  await js('document.querySelector(".flow-bar .btn.primary").click()')
+  await waitFor('imagem no nó de saída (fluxo da imagem)', '!!document.querySelector(".fnode[data-output] .fnode-images img")', 300)
+  await sleep(1200)
+  console.log('fluxo da imagem executado:', await note())
+  await shot('17-fluxo-da-imagem')
   console.log('verify: ok')
 } catch (err) {
   console.error('verify: FALHOU -', err.message)

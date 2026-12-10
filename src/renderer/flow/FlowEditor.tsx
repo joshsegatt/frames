@@ -15,10 +15,24 @@ import {
   type NodeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/base.css'
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { txt2img } from '../../engine/client.mjs'
 import type { Entry } from '../frames'
-import { compatible, defaultValues, fromPrompt, parseCatalog, toPrompt, type Catalog, type FlowEdge, type FlowNode, type InputDef, type NodeDef } from './graph.mjs'
+import {
+  activeInputs,
+  compatible,
+  defaultValues,
+  fromPrompt,
+  inputType,
+  parseCatalog,
+  toPrompt,
+  type Catalog,
+  type FlowEdge,
+  type FlowNode,
+  type InputDef,
+  type NodeDef,
+} from './graph.mjs'
+import { importFlow, readFlowFile, toFramesFile, type Imported } from './import.mjs'
 import './flow.css'
 
 type Status = 'running' | 'done' | 'error'
@@ -26,6 +40,9 @@ type FData = { type: string; values: Record<string, unknown>; status?: Status; e
 type FNode = Node<FData, 'frames'>
 
 const STORE = 'frames.flow.v2'
+const UNTITLED = 'Sem título'
+// Folga do enquadramento em pixels (no React Flow 13 número é pixel, não fração); em cima e embaixo ficam as barras e o aviso.
+const FIT_PADDING = { top: 76, bottom: 76, left: 32, right: 32 }
 
 // Nomes em português para os nós e campos mais usados; o resto vem do motor.
 const TITLES: Record<string, string> = {
@@ -95,38 +112,76 @@ const TYPE_COLORS: Record<string, string> = {
   IMAGE: '#62b8f0',
   MASK: '#7fd98a',
   CONTROL_NET: '#5ad1c4',
+  INT: '#b9c3d6',
+  FLOAT: '#b9c3d6',
+  STRING: '#c9d6b9',
+  BOOLEAN: '#d6c3b9',
+  COMBO: '#c3b9d6',
 }
-const color = (type: string) => TYPE_COLORS[type] ?? '#9b9ba1'
+const color = (type: string) => TYPE_COLORS[type.split(',')[0]] ?? '#9b9ba1'
 const title = (def: NodeDef) => TITLES[def.type] ?? def.title
-const label = (name: string) => LABELS[name] ?? name.replace(/_/g, ' ')
+// "formato.codec" mostra só "codec"; "values.a" mostra "a".
+const label = (name: string) => LABELS[name] ?? name.split('.').pop()!.replace(/_/g, ' ')
 
 // O Electron prefixa os erros do processo principal; o usuário só precisa da mensagem.
 const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
-const Ctx = createContext<{ catalog: Catalog; setValue: (id: string, name: string, value: unknown) => void; busy: boolean }>(null!)
+const Ctx = createContext<{
+  catalog: Catalog
+  setValue: (id: string, name: string, value: unknown) => void
+  busy: boolean
+  linked: Map<string, Set<string>>
+}>(null!)
+
+const NONE = new Set<string>()
+
+function RawField({ value, onSet, ...rest }: { value: unknown; onSet: (v: unknown) => void; className: string; disabled: boolean; 'aria-label': string }) {
+  // Valor de um campo especial do motor (curva, recorte...), editado como texto JSON.
+  const shown = JSON.stringify(value ?? null)
+  const [text, setText] = useState(shown)
+  useEffect(() => setText(shown), [shown])
+  return (
+    <textarea
+      {...rest}
+      rows={2}
+      value={text}
+      onChange={e => setText(e.target.value)}
+      onBlur={() => {
+        try {
+          onSet(JSON.parse(text))
+        } catch {
+          setText(shown) // texto inválido: volta ao valor anterior
+        }
+      }}
+    />
+  )
+}
 
 function Widget({ id, input, value }: { id: string; input: InputDef; value: unknown }) {
   const { setValue, busy } = useContext(Ctx)
   const w = input.widget!
   const set = (v: unknown) => setValue(id, input.name, v)
   const common = { className: 'nodrag nowheel', disabled: busy, 'aria-label': label(input.name) }
+  const v = value ?? w.default
   if (w.kind === 'combo') {
-    const options = w.options?.length ? w.options : []
+    const options = w.options ?? []
     return (
-      <select {...common} value={String(value ?? '')} onChange={e => set(e.target.value)}>
-        {!options.includes(String(value ?? '')) && <option value={String(value ?? '')}>{String(value ?? '') || 'Nenhum disponível'}</option>}
+      <select {...common} value={String(v ?? '')} onChange={e => set(e.target.value)}>
+        {!options.includes(String(v ?? '')) && <option value={String(v ?? '')}>{String(v ?? '') || 'Nenhum disponível'}</option>}
         {options.map(o => (
           <option key={o} value={o}>{o}</option>
         ))}
       </select>
     )
   }
-  if (w.kind === 'bool') return <input {...common} type="checkbox" checked={!!value} onChange={e => set(e.target.checked)} />
+  if (w.kind === 'bool') return <input {...common} type="checkbox" checked={!!v} onChange={e => set(e.target.checked)} />
+  if (w.kind === 'color') return <input {...common} type="color" value={String(v ?? '#000000')} onChange={e => set(e.target.value)} />
+  if (w.kind === 'raw') return <RawField {...common} value={v} onSet={set} />
   if (w.kind === 'text') {
     return w.multiline ? (
-      <textarea {...common} rows={3} value={String(value ?? '')} onChange={e => set(e.target.value)} />
+      <textarea {...common} rows={3} value={String(v ?? '')} onChange={e => set(e.target.value)} />
     ) : (
-      <input {...common} type="text" value={String(value ?? '')} onChange={e => set(e.target.value)} />
+      <input {...common} type="text" value={String(v ?? '')} onChange={e => set(e.target.value)} />
     )
   }
   return (
@@ -136,14 +191,14 @@ function Widget({ id, input, value }: { id: string; input: InputDef; value: unkn
       min={w.min}
       max={w.max}
       step={w.step}
-      value={String(value ?? '')}
+      value={String(v ?? '')}
       onChange={e => set(e.target.value === '' ? '' : w.kind === 'int' ? Math.round(Number(e.target.value)) : Number(e.target.value))}
     />
   )
 }
 
 function FramesNode({ id, data, selected }: NodeProps<FNode>) {
-  const { catalog } = useContext(Ctx)
+  const { catalog, linked } = useContext(Ctx)
   const def = catalog[data.type]
   if (!def) {
     return (
@@ -153,8 +208,10 @@ function FramesNode({ id, data, selected }: NodeProps<FNode>) {
       </div>
     )
   }
-  const links = def.inputs.filter(i => i.link)
-  const widgets = def.inputs.filter(i => i.widget)
+  const connected = linked.get(id) ?? NONE
+  const inputs = activeInputs(def.inputs, data.values, connected)
+  const links = inputs.filter(i => i.link)
+  const widgets = inputs.filter(i => i.widget)
   return (
     <div className="fnode" data-status={data.status} data-selected={selected || undefined} data-output={def.outputNode || undefined}>
       <header title={def.description || undefined}>
@@ -166,7 +223,7 @@ function FramesNode({ id, data, selected }: NodeProps<FNode>) {
           <ul>
             {links.map(i => (
               <li key={i.name} className="fnode-port in">
-                <Handle type="target" position={Position.Left} id={`i:${i.name}`} style={{ '--c': color(i.link!) } as React.CSSProperties} />
+                <Handle type="target" position={Position.Left} id={`i:${i.name}`} style={{ '--c': color(i.link!) } as CSSProperties} />
                 {label(i.name)}
                 {i.optional && <small>opcional</small>}
               </li>
@@ -176,7 +233,7 @@ function FramesNode({ id, data, selected }: NodeProps<FNode>) {
             {def.outputs.map((o, n) => (
               <li key={n} className="fnode-port out">
                 {TYPE_NAMES[o.type] ?? label(o.name.toLowerCase())}
-                <Handle type="source" position={Position.Right} id={`o${n}`} style={{ '--c': color(o.type) } as React.CSSProperties} />
+                <Handle type="source" position={Position.Right} id={`o${n}`} style={{ '--c': color(o.type) } as CSSProperties} />
               </li>
             ))}
           </ul>
@@ -184,12 +241,17 @@ function FramesNode({ id, data, selected }: NodeProps<FNode>) {
       )}
       {widgets.length > 0 && (
         <div className="fnode-fields">
-          {widgets.map(i => (
-            <label key={i.name} className="fnode-field" data-kind={i.widget!.kind}>
-              <span>{label(i.name)}</span>
-              <Widget id={id} input={i} value={data.values[i.name]} />
-            </label>
-          ))}
+          {widgets.map(i => {
+            const type = inputType(i)
+            return (
+              <label key={i.name} className="fnode-field" data-kind={i.widget!.kind}>
+                {/* Todo campo também aceita ligação (menos os especiais sem ponto), como no ComfyUI. */}
+                {type && <Handle type="target" position={Position.Left} id={`i:${i.name}`} style={{ '--c': color(type) } as CSSProperties} />}
+                <span>{label(i.name)}</span>
+                {connected.has(i.name) ? <em className="fnode-linked">vem de outro nó</em> : <Widget id={id} input={i} value={data.values[i.name]} />}
+              </label>
+            )
+          })}
         </div>
       )}
       {data.images?.length ? (
@@ -209,20 +271,27 @@ function FramesNode({ id, data, selected }: NodeProps<FNode>) {
 const nodeTypes = { frames: FramesNode }
 
 const toNodes = (list: FlowNode[]): FNode[] => list.map(n => ({ id: n.id, type: 'frames', position: n.position, data: { type: n.type, values: n.values } }))
-const edgeStyle = (catalog: Catalog, nodes: FNode[], e: { source: string; sourceHandle?: string | null }) => {
+const outType = (catalog: Catalog, nodes: { id: string; data: FData }[], e: { source: string | null; sourceHandle?: string | null }) => {
   const src = nodes.find(n => n.id === e.source)
-  const out = src && catalog[src.data.type]?.outputs[Number((e.sourceHandle ?? 'o0').slice(1))]
-  return { stroke: color(out?.type ?? '') }
+  return (src && catalog[src.data.type]?.outputs[Number((e.sourceHandle ?? 'o0').slice(1))]?.type) ?? ''
+}
+const styled = (catalog: Catalog, nodes: FNode[], edges: FlowEdge[]): Edge[] => edges.map(e => ({ ...e, style: { stroke: color(outType(catalog, nodes, e)) } }))
+const plainNodes = (nodes: FNode[]): FlowNode[] => nodes.map(n => ({ id: n.id, type: n.data.type, position: n.position, values: n.data.values }))
+const plainEdges = (edges: Edge[]): FlowEdge[] =>
+  edges.map(e => ({ id: e.id, source: e.source, sourceHandle: e.sourceHandle ?? 'o0', target: e.target, targetHandle: e.targetHandle ?? '' }))
+
+function defaultFlow(catalog: Catalog, models: string[]) {
+  return fromPrompt(txt2img({ ckpt: models[0] ?? '', prompt: 'a lighthouse on a cliff at sunset, crashing waves, cinematic photo', negative: 'blurry, low quality', seed: 42 }), catalog)
 }
 
-function loadFlow(catalog: Catalog, models: string[]): { nodes: FlowNode[]; edges: FlowEdge[] } {
+function loadFlow(catalog: Catalog, models: string[]): { nodes: FlowNode[]; edges: FlowEdge[]; name: string } {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) ?? 'null')
-    if (saved?.nodes?.length) return { nodes: saved.nodes.filter((n: FlowNode) => n.type in catalog), edges: saved.edges ?? [] }
+    if (saved?.nodes?.length) return { nodes: saved.nodes, edges: saved.edges ?? [], name: saved.name ?? UNTITLED }
   } catch {
     // fluxo salvo corrompido: começa do fluxo padrão
   }
-  return fromPrompt(txt2img({ ckpt: models[0] ?? '', prompt: 'a lighthouse on a cliff at sunset, crashing waves, cinematic photo', negative: 'blurry, low quality', seed: 42 }), catalog)
+  return { ...defaultFlow(catalog, models), name: UNTITLED }
 }
 
 function Palette({ catalog, onPick, onClose }: { catalog: Catalog; onPick: (def: NodeDef) => void; onClose: () => void }) {
@@ -260,7 +329,9 @@ function Palette({ catalog, onPick, onClose }: { catalog: Catalog; onPick: (def:
           }}
           aria-label="Buscar nó"
         />
-        <p className="palette-head">{query.trim() ? (list.length === 80 ? 'Mais de 80 resultados' : `${list.length} ${list.length === 1 ? 'resultado' : 'resultados'}`) : 'Mais usados'}</p>
+        <p className="palette-head">
+          {query.trim() ? (list.length === 80 ? 'Mais de 80 resultados' : `${list.length} ${list.length === 1 ? 'resultado' : 'resultados'}`) : 'Mais usados'}
+        </p>
         <ul role="listbox">
           {list.map((d, n) => (
             <li key={d.type} role="option" aria-selected={n === active}>
@@ -277,31 +348,40 @@ function Palette({ catalog, onPick, onClose }: { catalog: Catalog; onPick: (def:
   )
 }
 
+function Icon({ d }: { d: string }) {
+  return (
+    <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  )
+}
+
 function Editor({ catalog, models, onSaved }: { catalog: Catalog; models: string[]; onSaved: (entries: Entry[]) => void }) {
   const initial = useMemo(() => loadFlow(catalog, models), [catalog, models])
   const [nodes, setNodes, onNodesChange] = useNodesState<FNode>(toNodes(initial.nodes))
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(styled(catalog, toNodes(initial.nodes), initial.edges))
+  const [name, setName] = useState(initial.name)
   const [palette, setPalette] = useState<{ x: number; y: number } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [note, setNote] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null)
   const flow = useReactFlow()
+  // Enquadra só quando os nós esperados já existem no React Flow e foram medidos (antes disso não têm largura).
+  const fitWhenMeasured = (ids: string[], tries = 0) => {
+    const ns = flow.getNodes()
+    const ready = ns.length === ids.length && ns.every(n => ids.includes(n.id) && n.measured?.width)
+    if (ready || tries > 60) flow.fitView({ padding: FIT_PADDING, duration: tries ? 300 : 0 })
+    else requestAnimationFrame(() => fitWhenMeasured(ids, tries + 1))
+  }
+  useEffect(() => fitWhenMeasured(initial.nodes.map(n => n.id)), []) // eslint-disable-line react-hooks/exhaustive-deps
   const wrap = useRef<HTMLDivElement>(null)
 
-  // Arestas ganham a cor do tipo assim que os nós existem.
+  // Guarda o fluxo a cada mudança (posições, valores, ligações e nome).
   useEffect(() => {
-    setEdges(initial.edges.map(e => ({ ...e, style: edgeStyle(catalog, toNodes(initial.nodes), e) })))
-  }, [initial, catalog, setEdges])
-
-  // Guarda o fluxo a cada mudança (posições, valores e ligações).
-  useEffect(() => {
-    const t = setTimeout(() => {
-      const plain: FlowNode[] = nodes.map(n => ({ id: n.id, type: n.data.type, position: n.position, values: n.data.values }))
-      const links: FlowEdge[] = edges.map(e => ({ id: e.id, source: e.source, sourceHandle: e.sourceHandle ?? 'o0', target: e.target, targetHandle: e.targetHandle ?? '' }))
-      localStorage.setItem(STORE, JSON.stringify({ nodes: plain, edges: links }))
-    }, 400)
+    const t = setTimeout(() => localStorage.setItem(STORE, JSON.stringify({ name, nodes: plainNodes(nodes), edges: plainEdges(edges) })), 400)
     return () => clearTimeout(t)
-  }, [nodes, edges])
+  }, [nodes, edges, name])
 
   useEffect(() => {
     const off = [
@@ -311,34 +391,40 @@ function Editor({ catalog, models, onSaved }: { catalog: Catalog; models: string
     return () => off.forEach(fn => fn())
   }, [setNodes])
 
+  const linked = useMemo(() => {
+    const map = new Map<string, Set<string>>()
+    for (const e of edges) {
+      if (!map.has(e.target)) map.set(e.target, new Set())
+      map.get(e.target)!.add((e.targetHandle ?? '').slice(2))
+    }
+    return map
+  }, [edges])
+
   const ctx = useMemo(
     () => ({
       catalog,
       busy,
-      setValue: (id: string, name: string, value: unknown) =>
-        setNodes(list => list.map(n => (n.id === id ? { ...n, data: { ...n.data, values: { ...n.data.values, [name]: value } } } : n))),
+      linked,
+      setValue: (id: string, field: string, value: unknown) =>
+        setNodes(list => list.map(n => (n.id === id ? { ...n, data: { ...n.data, values: { ...n.data.values, [field]: value } } } : n))),
     }),
-    [catalog, busy, setNodes],
+    [catalog, busy, linked, setNodes],
   )
 
-  const portType = (c: Connection | Edge) => {
-    const src = nodes.find(n => n.id === c.source)
-    const dst = nodes.find(n => n.id === c.target)
-    const out = src && catalog[src.data.type]?.outputs[Number((c.sourceHandle ?? 'o0').slice(1))]
-    const inp = dst && catalog[dst.data.type]?.inputs.find(i => `i:${i.name}` === c.targetHandle)
-    return { out: out?.type, inp: inp?.link }
-  }
-
   const isValidConnection = (c: Connection | Edge) => {
-    const { out, inp } = portType(c)
-    return c.source !== c.target && !!out && !!inp && compatible(out, inp)
+    const dst = nodes.find(n => n.id === c.target)
+    const def = dst && catalog[dst.data.type]
+    const inp = def && activeInputs(def.inputs, dst.data.values, linked.get(dst.id) ?? NONE).find(i => `i:${i.name}` === c.targetHandle)
+    const out = outType(catalog, nodes, c)
+    const accepts = inp && inputType(inp)
+    return c.source !== c.target && !!out && !!accepts && compatible(out, accepts)
   }
 
   const onConnect = (c: Connection) =>
     // Cada entrada recebe uma ligação só: a nova substitui a antiga.
     setEdges(list =>
       addEdge(
-        { ...c, id: `${c.source}:${c.sourceHandle}-${c.target}:${c.targetHandle}`, style: edgeStyle(catalog, nodes, c) },
+        { ...c, id: `${c.source}:${c.sourceHandle}-${c.target}:${c.targetHandle}`, style: { stroke: color(outType(catalog, nodes, c)) } },
         list.filter(e => !(e.target === c.target && e.targetHandle === c.targetHandle)),
       ),
     )
@@ -355,20 +441,55 @@ function Editor({ catalog, models, onSaved }: { catalog: Catalog; models: string
     setPalette(null)
   }
 
+  const show = (graph: { nodes: FlowNode[]; edges: FlowEdge[] }, flowName: string) => {
+    const next = toNodes(graph.nodes)
+    setNodes(next)
+    setEdges(styled(catalog, next, graph.edges))
+    setName(flowName)
+    fitWhenMeasured(next.map(n => n.id))
+  }
+
   const resetFlow = () => {
-    localStorage.removeItem(STORE)
-    const fresh = loadFlow(catalog, models)
-    const freshNodes = toNodes(fresh.nodes)
-    setNodes(freshNodes)
-    setEdges(fresh.edges.map(e => ({ ...e, style: edgeStyle(catalog, freshNodes, e) })))
+    show(defaultFlow(catalog, models), UNTITLED)
     setNote(null)
-    requestAnimationFrame(() => flow.fitView({ padding: 0.15, duration: 400 }))
+  }
+
+  // Abre bytes de um arquivo (janela de abrir ou arrastar e soltar): .frames, .json do ComfyUI ou imagem .png com fluxo.
+  const openBytes = (file: string, bytes: Uint8Array) => {
+    try {
+      const got: Imported = importFlow(readFlowFile(file, bytes), catalog)
+      show(got, file.replace(/\.(frames|json|png)$/i, ''))
+      // Sem o nome do motor na tela: o formato é dito pelo tipo de arquivo.
+      const from = { frames: 'Fluxo do Frames', comfy: 'Fluxo importado', 'comfy-api': 'Fluxo importado (formato de API)' }[got.kind]
+      setNote({ kind: got.warnings.some(w => /não tem/.test(w)) ? 'error' : 'ok', text: [`${from} aberto: ${got.nodes.length} nós.`, ...got.warnings].join(' ') })
+    } catch (err) {
+      setNote({ kind: 'error', text: message(err) })
+    }
+  }
+
+  const openFile = async () => {
+    try {
+      const file = await window.api.openFlow()
+      if (file) openBytes(file.name, new Uint8Array(file.bytes))
+    } catch (err) {
+      setNote({ kind: 'error', text: message(err) })
+    }
+  }
+
+  const saveFile = async () => {
+    try {
+      const saved = await window.api.saveFlow(name === UNTITLED ? 'Fluxo' : name, toFramesFile(name, plainNodes(nodes), plainEdges(edges)))
+      if (saved) {
+        setName(saved)
+        setNote({ kind: 'ok', text: `Salvo como ${saved}.frames` })
+      }
+    } catch (err) {
+      setNote({ kind: 'error', text: message(err) })
+    }
   }
 
   async function run() {
-    const plain: FlowNode[] = nodes.map(n => ({ id: n.id, type: n.data.type, position: n.position, values: n.data.values }))
-    const links: FlowEdge[] = edges.map(e => ({ id: e.id, source: e.source, sourceHandle: e.sourceHandle ?? 'o0', target: e.target, targetHandle: e.targetHandle ?? '' }))
-    const { prompt, errors } = toPrompt(plain, links, catalog)
+    const { prompt, errors } = toPrompt(plainNodes(nodes), plainEdges(edges), catalog)
     const mark = (errs: Record<string, string>) =>
       setNodes(list => list.map(n => ({ ...n, data: { ...n.data, status: errs[n.id] ? 'error' : undefined, error: errs[n.id] } })))
     if (Object.keys(errors).length) {
@@ -400,15 +521,17 @@ function Editor({ catalog, models, onSaved }: { catalog: Catalog; models: string
     }
   }
 
-  // "/" abre a busca de nós; Ctrl+Enter executa.
+  // "/" abre a busca de nós; Ctrl+Enter executa; Ctrl+O abre; Ctrl+S salva.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement).closest('input, textarea, select')
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !busy) run()
-      else if (e.key === '/' && !typing && !palette) {
-        e.preventDefault()
-        openPalette()
-      }
+      const mod = e.ctrlKey || e.metaKey
+      if (mod && e.key === 'Enter' && !busy) run()
+      else if (mod && e.key.toLowerCase() === 'o' && !busy) openFile()
+      else if (mod && e.key.toLowerCase() === 's') saveFile()
+      else if (e.key === '/' && !typing && !palette) openPalette()
+      else return
+      e.preventDefault()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -422,6 +545,20 @@ function Editor({ catalog, models, onSaved }: { catalog: Catalog; models: string
         onDoubleClick={e => {
           if ((e.target as HTMLElement).classList.contains('react-flow__pane')) openPalette(e.clientX, e.clientY)
         }}
+        onDragOver={e => {
+          if (!e.dataTransfer.types.includes('Files') || busy) return
+          e.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={e => {
+          if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) setDragging(false)
+        }}
+        onDrop={async e => {
+          e.preventDefault()
+          setDragging(false)
+          const file = e.dataTransfer.files[0]
+          if (file && !busy) openBytes(file.name, new Uint8Array(await file.arrayBuffer()))
+        }}
       >
         <ReactFlow
           nodes={nodes}
@@ -433,23 +570,29 @@ function Editor({ catalog, models, onSaved }: { catalog: Catalog; models: string
           isValidConnection={isValidConnection}
           deleteKeyCode={['Delete', 'Backspace']}
           zoomOnDoubleClick={false}
-          minZoom={0.2}
+          minZoom={0.1}
           maxZoom={2}
-          // Enquadra depois que os nós foram medidos; no primeiro quadro as larguras ainda não existem.
-          onInit={inst => setTimeout(() => inst.fitView({ padding: 0.12 }), 60)}
           proOptions={{ hideAttribution: true }}
         >
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#26262b" />
         </ReactFlow>
 
         <div className="flow-bar left">
-          <button className="btn" onClick={() => openPalette()} disabled={busy}>
-            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-              <path d="M10 4.5v11M4.5 10h11" />
-            </svg>
+          <input className="flow-name nodrag" value={name} onChange={e => setName(e.target.value.slice(0, 80))} aria-label="Nome do fluxo" spellCheck={false} />
+          <button className="btn" onClick={openFile} disabled={busy} title="Abrir (Ctrl+O)">
+            <Icon d="M3 6a1.5 1.5 0 0 1 1.5-1.5H8L9.5 6h6A1.5 1.5 0 0 1 17 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z" />
+            Abrir
+          </button>
+          <button className="btn" onClick={saveFile} title="Salvar (Ctrl+S)">
+            <Icon d="M5 3.5h8l3 3v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1zM7 3.5v4h5v-4M7 16.5v-5h6v5" />
+            Salvar
+          </button>
+          <span className="flow-sep" />
+          <button className="btn" onClick={() => openPalette()} disabled={busy} title="Adicionar nó (/)">
+            <Icon d="M10 4.5v11M4.5 10h11" />
             Adicionar nó
           </button>
-          <button className="btn" onClick={() => flow.fitView({ padding: 0.15, duration: 400 })}>Ajustar à tela</button>
+          <button className="btn" onClick={() => flow.fitView({ padding: FIT_PADDING, duration: 400 })}>Ajustar à tela</button>
           <button className="btn" onClick={resetFlow} disabled={busy}>Fluxo padrão</button>
         </div>
 
@@ -458,7 +601,7 @@ function Editor({ catalog, models, onSaved }: { catalog: Catalog; models: string
           {busy ? (
             <button className="btn" onClick={() => window.api.cancel()}>Cancelar</button>
           ) : (
-            <button className="btn primary" onClick={run}>
+            <button className="btn primary" onClick={run} title="Executar (Ctrl+Enter)">
               <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
                 <path d="M6.5 4.5v11l9-5.5z" fill="currentColor" />
               </svg>
@@ -472,7 +615,12 @@ function Editor({ catalog, models, onSaved }: { catalog: Catalog; models: string
             {note.text}
           </p>
         )}
-        <p className="flow-hint">Duplo clique no fundo ou "/" para adicionar · arraste de uma saída para uma entrada da mesma cor · Delete apaga</p>
+        <p className="flow-hint">Arraste um fluxo (.frames, .json ou imagem .png com fluxo) para abrir · duplo clique ou "/" adiciona nó · Delete apaga</p>
+        {dragging && (
+          <div className="flow-drop" aria-hidden="true">
+            Solte para abrir o fluxo
+          </div>
+        )}
 
         {palette && <Palette catalog={catalog} onPick={addNode} onClose={() => setPalette(null)} />}
       </div>

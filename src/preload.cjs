@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('api', {
   cancel: call('frames:cancel'),
   catalog: call('frames:catalog'),
   runFlow: call('frames:run-flow'),
+  openFlow: call('frames:flow-open'),
+  saveFlow: (/** @type {string} */ name, /** @type {unknown} */ content) => ipcRenderer.invoke('frames:flow-save', name, content),
   reveal: call('frames:reveal'),
   copy: call('frames:copy'),
   openModelsFolder: call('frames:models-folder'),
