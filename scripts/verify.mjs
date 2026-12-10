@@ -129,20 +129,50 @@ try {
   await sleep(600)
   await shot('00-inicio')
 
-  // Modo Fluxo: o editor do motor entra na área de trabalho da mesma janela.
+  // Modo Fluxo: editor de nós do próprio Frames, dentro da página.
   await js('document.querySelectorAll(".top .tabs button")[2].click()')
-  let nodesTarget
-  for (let i = 0; i < 80 && !nodesTarget; i++) {
-    await sleep(250)
-    nodesTarget = (await targets()).find(t => t.type === 'page' && t.url.startsWith('http://127.0.0.1'))
-  }
-  if (!nodesTarget) throw new Error('O modo Nós não abriu.')
-  const nodes = await connect(nodesTarget)
-  await nodes.waitFor('editor de nós carregado', '!!document.querySelector(".comfyui-logo")', 60)
-  console.log('modo Nós: logo do motor', await nodes.js('getComputedStyle(document.querySelector(".comfyui-logo")).visibility'), '| trilho marca:', await js('document.querySelector(".top .tabs button[aria-pressed=true]").innerText'))
-  await sleep(6000) // tempo para o fluxo inicial do Frames carregar
-  console.log('modo Nós: nós no grafo', await nodes.js('window.app?.graph?._nodes?.length'), '| texto ComfyUI visível:', await nodes.js('[...document.querySelectorAll("body *")].filter(el => el.children.length === 0 && el.checkVisibility() && /comfyui/i.test(el.textContent)).map(el => el.textContent.trim().slice(0, 40)).join(" ; ") || "nenhum"'))
-  await nodes.shot('07-nos')
+  await waitFor('nós do editor', 'document.querySelectorAll(".react-flow__node").length >= 7', 60)
+  await waitFor('ligações do editor', 'document.querySelectorAll(".react-flow__edge").length >= 9', 10)
+  await sleep(800)
+  console.log('fluxo:', await js('document.querySelectorAll(".react-flow__node").length'), 'nós,', await js('document.querySelectorAll(".react-flow__edge").length'), 'ligações | texto ComfyUI visível:', await js('/comfyui/i.test(document.body.innerText) ? "sim" : "nenhum"'))
+  await shot('07-fluxo')
+  const overlaps = await js(`(() => {
+    const r = [...document.querySelectorAll('.react-flow__node')].map(n => n.getBoundingClientRect())
+    let hits = 0
+    for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) {
+      const a = r[i], b = r[j]
+      if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) hits++
+    }
+    return hits
+  })()`)
+  if (overlaps) throw new Error(`${overlaps} pares de nós se sobrepõem no fluxo padrão.`)
+
+  // Busca de nós: abre, filtra, adiciona e confere que o nó entrou no canvas.
+  const nodesBefore = await js('document.querySelectorAll(".react-flow__node").length')
+  await js('[...document.querySelectorAll(".flow-bar .btn")].find(b => b.innerText.includes("Adicionar")).click()')
+  await waitFor('busca de nós aberta', '!!document.querySelector(".palette input")', 5)
+  await js(`(() => {
+    const i = document.querySelector('.palette input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'ver imagem')
+    i.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await sleep(300)
+  await shot('13-busca-nos')
+  await js('document.querySelector(".palette li button").click()')
+  await waitFor('nó novo no canvas', `document.querySelectorAll(".react-flow__node").length === ${nodesBefore + 1}`, 5)
+  console.log('busca: nó adicionado ->', await js('document.querySelector(".react-flow__node.selected header")?.innerText'))
+  await js('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }))')
+  await sleep(300)
+
+  // Executar: progresso no nó em andamento e a imagem aparece dentro do nó Salvar imagem.
+  await js('document.querySelector(".flow-bar .btn.primary").click()')
+  await waitFor('nó em execução', '!!document.querySelector(".fnode[data-status=running]")', 120)
+  await sleep(4000)
+  await shot('14-fluxo-executando')
+  await waitFor('imagem no nó de saída', '!!document.querySelector(".fnode[data-output] .fnode-images img")', 300)
+  await sleep(1200)
+  console.log('fluxo executado:', await js('document.querySelector(".flow-note")?.innerText'))
+  await shot('12-fluxo-resultado')
   console.log('verify: ok')
 } catch (err) {
   console.error('verify: FALHOU -', err.message)

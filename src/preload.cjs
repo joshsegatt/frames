@@ -20,7 +20,8 @@ contextBridge.exposeInMainWorld('api', {
   status: call('frames:status'),
   generate: call('frames:generate'),
   cancel: call('frames:cancel'),
-  showNodes: call('frames:nodes'),
+  catalog: call('frames:catalog'),
+  runFlow: call('frames:run-flow'),
   reveal: call('frames:reveal'),
   copy: call('frames:copy'),
   openModelsFolder: call('frames:models-folder'),
@@ -29,4 +30,5 @@ contextBridge.exposeInMainWorld('api', {
   onLog: on('frames:log'),
   onProgress: on('frames:progress'),
   onPreview: on('frames:preview'),
+  onNode: on('frames:node'),
 })

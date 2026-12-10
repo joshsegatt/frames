@@ -6,6 +6,7 @@ import ilustracao from './assets/styles/ilustracao.jpg'
 import produto from './assets/styles/produto.jpg'
 import realista from './assets/styles/realista.jpg'
 import retrato from './assets/styles/retrato.jpg'
+import { FlowEditor } from './flow/FlowEditor'
 import type { BootInfo, Entry, Status } from './frames'
 
 type View = 'image' | 'video' | 'flow' | 'history' | 'favorites' | 'models'
@@ -180,13 +181,7 @@ export function App() {
     return () => clearInterval(timer)
   }, [busy])
 
-  function go(next: View) {
-    transition(() => setView(next))
-    window.api.showNodes(next === 'flow').catch(err => {
-      setView('image')
-      setError(message(err))
-    })
-  }
+  const go = (next: View) => transition(() => setView(next))
 
   const canGenerate = !!boot && !busy && !!model && prompt.trim().length > 0
   const chosenStyle = STYLES.find(s => s.key === style)
@@ -356,8 +351,7 @@ export function App() {
         </span>
       </header>
 
-      {/* No modo Fluxo o processo principal cobre a área de trabalho com o editor do motor. */}
-      <main className="work" hidden={view === 'flow'}>
+      <main className="work">
         {bootError ? (
           <div className="notice">
             <h1>O motor não ligou</h1>
@@ -371,6 +365,8 @@ export function App() {
             <p>{phase === 'installing' ? 'Só na primeira vez. São alguns GB de download.' : 'Leva alguns segundos.'}</p>
             <p className="log">{log}</p>
           </div>
+        ) : view === 'flow' ? (
+          <FlowEditor models={boot.models} onSaved={entries => setHistory(list => [...entries, ...list])} />
         ) : view === 'video' ? (
           <div className="notice art">
             <img src={heroArt} alt="" />
@@ -502,7 +498,7 @@ export function App() {
                 <div className="hero">
                   <img src={heroArt} alt="" />
                   <h1>Crie imagens com IA, no seu computador.</h1>
-                  <p>Simples para começar. O editor de nós fica a um clique, em Fluxo.</p>
+                  <p>Simples para começar. Para montar seu próprio fluxo de nós, use a aba Fluxo.</p>
                 </div>
               )}
               {error && !busy && (

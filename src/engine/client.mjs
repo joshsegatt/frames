@@ -85,9 +85,10 @@ export function parsePreview(buf) {
  * @param {Record<string, unknown>} graph
  * @param {(done: number, total: number) => void} [onProgress]
  * @param {(preview: { mime: string, bytes: Buffer }) => void} [onPreview]
- * @returns {Promise<{ filename: string, bytes: Buffer }[]>}
+ * @param {(node: string | null) => void} [onNode] nó que o motor está executando agora (null ao terminar)
+ * @returns {Promise<{ node: string, filename: string, type: string, subfolder: string, bytes: Buffer }[]>}
  */
-export async function runGraph(url, graph, onProgress = () => {}, onPreview = () => {}) {
+export async function runGraph(url, graph, onProgress = () => {}, onPreview = () => {}, onNode = () => {}) {
   const clientId = crypto.randomUUID()
   const ws = new WebSocket(`${url.replace('http', 'ws')}/ws?clientId=${clientId}`)
   ws.binaryType = 'arraybuffer'
@@ -102,7 +103,16 @@ export async function runGraph(url, graph, onProgress = () => {}, onPreview = ()
       body: JSON.stringify({ prompt: graph, client_id: clientId }),
     })
     const queued = await res.json()
-    if (!res.ok) throw new Error(`O motor recusou o pedido: ${JSON.stringify(queued.node_errors ?? queued.error ?? queued)}`)
+    if (!res.ok) {
+      // node_errors: { id: { errors: [{ message, details }] } }. Vai junto no erro para o editor marcar cada nó.
+      /** @type {Record<string, string>} */
+      const nodeErrors = {}
+      for (const [node, info] of Object.entries(queued.node_errors ?? {})) {
+        nodeErrors[node] = (/** @type {any} */ (info).errors ?? []).map((/** @type {any} */ e) => [e.message, e.details].filter(Boolean).join(': ')).join('; ')
+      }
+      const err = Object.assign(new Error(queued.error?.message ?? 'O motor recusou o pedido.'), { nodeErrors })
+      throw err
+    }
     const id = queued.prompt_id
 
     await new Promise((resolve, reject) => {
@@ -117,19 +127,20 @@ export async function runGraph(url, graph, onProgress = () => {}, onPreview = ()
         const { type, data } = JSON.parse(ev.data)
         if (data?.prompt_id !== id) return
         if (type === 'progress') onProgress(data.value, data.max)
+        else if (type === 'executing') onNode(data.node ?? null)
         else if (type === 'execution_success') resolve(undefined)
-        else if (type === 'execution_error') reject(new Error(`Erro no nó ${data.node_type}: ${data.exception_message}`))
+        else if (type === 'execution_error') reject(Object.assign(new Error(`Erro no nó ${data.node_type}: ${data.exception_message}`), { nodeErrors: { [data.node_id]: String(data.exception_message) } }))
         else if (type === 'execution_interrupted') reject(new Error('Geração cancelada.'))
       }
     })
 
     const history = await (await fetch(`${url}/history/${id}`)).json()
-    /** @type {{ filename: string, subfolder: string, type: string }[]} */
-    const files = Object.values(history[id].outputs).flatMap(o => o.images ?? [])
+    /** @type {{ node: string, filename: string, subfolder: string, type: string }[]} */
+    const files = Object.entries(history[id].outputs).flatMap(([node, o]) => (/** @type {any} */ (o).images ?? []).map((/** @type {any} */ f) => ({ ...f, node })))
     return Promise.all(
       files.map(async f => {
-        const view = await fetch(`${url}/view?${new URLSearchParams(f)}`)
-        return { filename: f.filename, bytes: Buffer.from(await view.arrayBuffer()) }
+        const view = await fetch(`${url}/view?${new URLSearchParams({ filename: f.filename, subfolder: f.subfolder, type: f.type })}`)
+        return { node: f.node, filename: f.filename, type: f.type, subfolder: f.subfolder, bytes: Buffer.from(await view.arrayBuffer()) }
       }),
     )
   } finally {

@@ -42,6 +42,10 @@ export interface GenerateParams {
   lora: { name: string; strength: number } | null
 }
 
+export type FlowRun =
+  | { ok: true; results: { node: string; src: string }[]; saved: Entry[]; seconds: number }
+  | { ok: false; message: string; nodeErrors: Record<string, string> }
+
 type Unsubscribe = () => void
 
 declare global {
@@ -53,7 +57,8 @@ declare global {
       generate(params: GenerateParams): Promise<Entry[]>
       favorite(file: string, fav: boolean): Promise<Entry[]>
       cancel(): Promise<void>
-      showNodes(show: boolean): Promise<void>
+      catalog(): Promise<Record<string, unknown>>
+      runFlow(prompt: Record<string, unknown>): Promise<FlowRun>
       reveal(file: string): Promise<void>
       copy(file: string): Promise<void>
       openModelsFolder(kind: 'checkpoints' | 'loras'): Promise<void>
@@ -61,6 +66,7 @@ declare global {
       onLog(cb: (line: string) => void): Unsubscribe
       onProgress(cb: (p: { done: number; total: number }) => void): Unsubscribe
       onPreview(cb: (dataUrl: string) => void): Unsubscribe
+      onNode(cb: (node: string | null) => void): Unsubscribe
     }
   }
 }

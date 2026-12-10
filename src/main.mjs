@@ -1,5 +1,5 @@
 // @ts-check
-import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, net, protocol, shell, WebContentsView } from 'electron'
+import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, net, protocol, shell } from 'electron'
 import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -9,8 +9,8 @@ import { startEngine } from './engine/run.mjs'
 
 const dir = import.meta.dirname
 const BG = '#000000'
-// Esconde a marca do motor no modo Fluxo. O aviso de licença dele (GPL-3) continua no repositório do motor.
-const NODES_CSS = '.comfyui-logo { visibility: hidden !important; }'
+// Altura da barra superior do renderer (styles.css: --top), usada pelos botões da janela.
+const TOP = 56
 
 // Tamanhos nativos do SDXL por formato. O renderer escolhe a chave; os números ficam aqui.
 /** @type {Record<string, [number, number]>} */
@@ -59,12 +59,6 @@ function boot() {
     }
     send('frames:phase', 'starting')
     engine = await startEngine({ home, log })
-    // Preferências da interface do motor (ficam na pasta de dados): sem tutorial, biblioteca de modelos nem avisos de versão dele.
-    await fetch(`${engine.url}/settings`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ 'Comfy.TutorialCompleted': true, 'Comfy.Templates.HasOpenedLibrary': true, 'Comfy.Notification.ShowVersionUpdates': false }),
-    })
     const stats = await (await fetch(`${engine.url}/system_stats`)).json()
     const device = stats.devices?.[0]
     return {
@@ -152,53 +146,77 @@ ipcMain.handle('frames:cancel', async () => {
   if (engine) await fetch(`${engine.url}/interrupt`, { method: 'POST' })
 })
 
-// Modo Fluxo: o editor de nós do motor, embutido na área de trabalho da janela do Frames.
-// Medidas da moldura do renderer (styles.css: --top, --side, --foot).
-const TOP = 56
-const SIDE = 224
-const FOOT = 32
-/** @type {WebContentsView | undefined} */
-let nodesView
-let nodesShown = false
+// Modo Fluxo: o editor de nós do Frames monta o grafo; o motor só executa.
 
-function layoutNodes() {
-  if (!win || !nodesView) return
-  const [width, height] = win.getContentSize()
-  nodesView.setBounds({ x: SIDE, y: TOP, width: width - SIDE, height: height - TOP - FOOT })
+/** @type {Promise<Record<string, any>> | undefined} */
+let catalog
+ipcMain.handle('frames:catalog', async () => {
+  await boot()
+  if (!engine) throw new Error('O motor não está ligado.')
+  const url = engine.url
+  catalog ??= fetch(`${url}/object_info`).then(r => r.json())
+  return catalog
+})
+
+/** Largura e altura de um PNG, lidas do cabeçalho. @param {Buffer} b */
+const pngSize = b => (b.length > 24 && b.readUInt32BE(0) === 0x89504e47 ? [b.readUInt32BE(16), b.readUInt32BE(20)] : [0, 0])
+
+/** Primeiro valor de um campo com esse nome em qualquer nó do pedido. @param {Record<string, any>} prompt @param {string[]} names */
+const firstValue = (prompt, names) => {
+  for (const node of Object.values(prompt)) for (const n of names) if (n in node.inputs && !Array.isArray(node.inputs[n])) return node.inputs[n]
 }
 
-/** @param {object} graph */
-const seedScript = graph => `(async () => {
-  if (localStorage.getItem('frames.seeded')) return
-  for (let i = 0; i < 100 && !window.app?.graph; i++) await new Promise(r => setTimeout(r, 200))
-  await new Promise(r => setTimeout(r, 1500))
-  await window.app.loadApiJson(${JSON.stringify(graph)}, 'Frames')
-  localStorage.setItem('frames.seeded', '1')
-})()`
-
-ipcMain.handle('frames:nodes', async (_e, show) => {
-  const { models } = await boot()
-  if (!win || !engine) return
-  if (!nodesView) {
-    const view = new WebContentsView()
-    view.setBackgroundColor(BG)
-    view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    view.webContents.on('did-finish-load', () => {
-      view.webContents.insertCSS(NODES_CSS)
-      // Na primeira abertura, troca o fluxo de exemplo do motor (que pede modelos ausentes) pelo fluxo da tela inicial.
-      if (models[0]) view.webContents.executeJavaScript(seedScript(txt2img({ ckpt: models[0], prompt: '', seed: 0 }))).catch(() => {})
-    })
-    await view.webContents.loadURL(engine.url)
-    win.on('resize', layoutNodes)
-    nodesView = view
+ipcMain.handle('frames:run-flow', async (_e, prompt) => {
+  await boot()
+  if (!engine || !catalog) return { ok: false, message: 'O motor não está ligado.', nodeErrors: {} }
+  const known = await catalog
+  // O pedido vem do editor: forma conferida aqui, conteúdo validado pelo próprio motor.
+  const entries = prompt && typeof prompt === 'object' ? Object.entries(prompt) : []
+  if (!entries.length || entries.length > 500 || JSON.stringify(prompt).length > 2_000_000) return { ok: false, message: 'Fluxo vazio ou grande demais.', nodeErrors: {} }
+  for (const [id, node] of entries) {
+    if (!node || typeof node !== 'object' || typeof node.inputs !== 'object' || !(node.class_type in known)) {
+      return { ok: false, message: 'O fluxo tem um nó que o motor não conhece.', nodeErrors: { [id]: 'Nó desconhecido.' } }
+    }
   }
-  if (!!show === nodesShown) return
-  nodesShown = !!show
-  if (nodesShown) {
-    win.contentView.addChildView(nodesView)
-    layoutNodes()
-  } else {
-    win.contentView.removeChildView(nodesView)
+  const started = Date.now()
+  try {
+    const images = await runGraph(
+      engine.url,
+      prompt,
+      (done, total) => send('frames:progress', { done, total }),
+      ({ mime, bytes }) => send('frames:preview', `data:${mime};base64,${bytes.toString('base64')}`),
+      node => send('frames:node', node),
+    )
+    const seconds = Math.round((Date.now() - started) / 1000)
+    /** @type {Entry[]} */
+    const saved = []
+    const results = images.map(img => {
+      // Só o que vai para a pasta de saída entra no histórico; prévias (pasta temporária) voltam como imagem embutida.
+      if (img.type === 'output' && !img.subfolder) {
+        const [width, height] = pngSize(img.bytes)
+        saved.push({
+          file: img.filename,
+          prompt: String(firstValue(prompt, ['text']) ?? 'Fluxo'),
+          seed: Number(firstValue(prompt, ['seed', 'noise_seed']) ?? 0),
+          steps: Number(firstValue(prompt, ['steps']) ?? 0),
+          cfg: Number(firstValue(prompt, ['cfg']) ?? 0),
+          width,
+          height,
+          model: String(firstValue(prompt, ['ckpt_name']) ?? ''),
+          seconds,
+          at: Date.now(),
+        })
+        return { node: img.node, src: `frames://output/${encodeURIComponent(img.filename)}` }
+      }
+      return { node: img.node, src: `data:image/png;base64,${img.bytes.toString('base64')}` }
+    })
+    if (saved.length) writeFileSync(historyFile, JSON.stringify([...saved, ...readHistory()].slice(0, 500)))
+    return { ok: true, results, saved, seconds }
+  } catch (err) {
+    const e = /** @type {Error & { nodeErrors?: Record<string, string> }} */ (err)
+    return { ok: false, message: e.message, nodeErrors: e.nodeErrors ?? {} }
+  } finally {
+    send('frames:node', null)
   }
 })
 

@@ -6,10 +6,11 @@ App desktop (Electron) de geração de imagem e vídeo. Código aberto, GPL-3.0.
 
 - **Motor**: ComfyUI intacto, usado como dependência (não é fork). Fica fora do repositório, na pasta de dados (`FRAMES_HOME`, ou `Frames` no disco com mais espaço; neste PC, `D:\Frames`). A versão é fixada em `ENGINE_TAG` (`src/engine/install.mjs`).
 - **Casca**: Electron. O processo principal instala e liga o motor só em 127.0.0.1, numa porta livre, e fala com ele pela API HTTP/WebSocket (`src/engine/`).
-- **Interface**: própria do Frames (React + Vite em `src/renderer`). Lateral com Início, Histórico e Modelos; abas Imagem, Vídeo e Fluxo. O modo Fluxo embute a interface web do motor numa `WebContentsView` dentro da janela, com o logo do motor oculto por CSS (`NODES_CSS` em `src/main.mjs`), até o canvas de nós do Frames existir. As medidas `TOP`, `SIDE` e `FOOT` em `src/main.mjs` têm de bater com `--top`, `--side` e `--foot` em `styles.css`.
+- **Interface**: própria do Frames (React + Vite em `src/renderer`). Lateral com Início, Histórico, Favoritos e Modelos; abas Imagem, Vídeo e Fluxo.
+- **Editor de nós (aba Fluxo)**: próprio, em `src/renderer/flow/`, sobre o React Flow (MIT). O catálogo vem do `/object_info` do motor; a conversão editor <-> pedido do motor é pura e testada em `graph.mjs`. O motor só executa: a interface web dele não aparece em lugar nenhum.
 - Imagens geradas são servidas ao renderer por `frames://output/<arquivo>`; o histórico fica em `<FRAMES_HOME>/data/frames-history.json`.
 - A ponte do preload é `window.api` (`window.frames` é propriedade nativa do navegador).
-- Marca: o usuário não deve ver o nome ComfyUI no app. A atribuição exigida pela GPL-3 fica em `NOTICE.md`.
+- Marca: o usuário não deve ver o nome ComfyUI no app. Textos vindos do motor passam por `rebrand` (`graph.mjs`). A atribuição exigida pela GPL-3 fica em `NOTICE.md`.
 - Nunca editar arquivos dentro de `<FRAMES_HOME>/engine`: atualizar o motor é trocar a tag.
 
 ## Comandos
