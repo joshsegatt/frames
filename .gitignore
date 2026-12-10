@@ -1,0 +1,8 @@
+node_modules/
+dist/
+out/
+.env
+*.log
+.verify/
+.impeccable/mocks/
+.impeccable/review/

@@ -1,0 +1,423 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-10T00:00:00Z",
+  "title": "Design System: Frames",
+  "extensions": {
+    "colorMeta": {
+      "bg": {
+        "role": "neutral",
+        "displayName": "Preto de Sala",
+        "canonical": "#0a0a0c",
+        "tonalRamp": [
+          "#0a0a0c",
+          "#131316",
+          "#1c1c21",
+          "#26262d",
+          "#8b8b96",
+          "#a4a4ae",
+          "#f3f3f6",
+          "#ffffff"
+        ]
+      },
+      "surface-1": {
+        "role": "neutral",
+        "displayName": "Grafite 1",
+        "canonical": "#131316",
+        "tonalRamp": [
+          "#0a0a0c",
+          "#131316",
+          "#1c1c21",
+          "#26262d",
+          "#8b8b96",
+          "#a4a4ae",
+          "#f3f3f6",
+          "#ffffff"
+        ]
+      },
+      "surface-2": {
+        "role": "neutral",
+        "displayName": "Grafite 2",
+        "canonical": "#1c1c21",
+        "tonalRamp": [
+          "#0a0a0c",
+          "#131316",
+          "#1c1c21",
+          "#26262d",
+          "#8b8b96",
+          "#a4a4ae",
+          "#f3f3f6",
+          "#ffffff"
+        ]
+      },
+      "surface-3": {
+        "role": "neutral",
+        "displayName": "Grafite 3",
+        "canonical": "#26262d",
+        "tonalRamp": [
+          "#0a0a0c",
+          "#131316",
+          "#1c1c21",
+          "#26262d",
+          "#8b8b96",
+          "#a4a4ae",
+          "#f3f3f6",
+          "#ffffff"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Linha",
+        "canonical": "rgb(255 255 255 / 0.08)",
+        "tonalRamp": [
+          "#0a0a0c",
+          "#131316",
+          "#1c1c21",
+          "#26262d",
+          "#8b8b96",
+          "#a4a4ae",
+          "#f3f3f6",
+          "#ffffff"
+        ]
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Linha Forte",
+        "canonical": "rgb(255 255 255 / 0.16)",
+        "tonalRamp": [
+          "#0a0a0c",
+          "#131316",
+          "#1c1c21",
+          "#26262d",
+          "#8b8b96",
+          "#a4a4ae",
+          "#f3f3f6",
+          "#ffffff"
+        ],
+        "note": "Definida em :root, sem uso no momento."
+      },
+      "text": {
+        "role": "primary",
+        "displayName": "Branco de Papel",
+        "canonical": "#f3f3f6",
+        "tonalRamp": [
+          "#0a0a0c",
+          "#131316",
+          "#1c1c21",
+          "#26262d",
+          "#8b8b96",
+          "#a4a4ae",
+          "#f3f3f6",
+          "#ffffff"
+        ]
+      },
+      "text-2": {
+        "role": "neutral",
+        "displayName": "Texto Secundário",
+        "canonical": "#a4a4ae",
+        "tonalRamp": [
+          "#0a0a0c",
+          "#131316",
+          "#1c1c21",
+          "#26262d",
+          "#8b8b96",
+          "#a4a4ae",
+          "#f3f3f6",
+          "#ffffff"
+        ]
+      },
+      "text-3": {
+        "role": "neutral",
+        "displayName": "Texto Terciário",
+        "canonical": "#8b8b96",
+        "tonalRamp": [
+          "#0a0a0c",
+          "#131316",
+          "#1c1c21",
+          "#26262d",
+          "#8b8b96",
+          "#a4a4ae",
+          "#f3f3f6",
+          "#ffffff"
+        ]
+      },
+      "accent": {
+        "role": "secondary",
+        "displayName": "Azul de Foco",
+        "canonical": "#5b96ff",
+        "tonalRamp": [
+          "oklch(15% 0.05 261)",
+          "oklch(26% 0.09 261)",
+          "oklch(38% 0.13 261)",
+          "oklch(50% 0.16 261)",
+          "oklch(62% 0.17 261)",
+          "oklch(74% 0.13 261)",
+          "oklch(85% 0.08 261)",
+          "oklch(95% 0.03 261)"
+        ]
+      },
+      "ok": {
+        "role": "tertiary",
+        "displayName": "Verde Pronto",
+        "canonical": "#3ecf8e",
+        "tonalRamp": [
+          "oklch(15% 0.04 159)",
+          "oklch(26% 0.07 159)",
+          "oklch(38% 0.10 159)",
+          "oklch(50% 0.13 159)",
+          "oklch(62% 0.15 159)",
+          "oklch(76% 0.154 159)",
+          "oklch(86% 0.09 159)",
+          "oklch(95% 0.04 159)"
+        ]
+      },
+      "danger": {
+        "role": "tertiary",
+        "displayName": "Vermelho Aviso",
+        "canonical": "#ff7a7a",
+        "tonalRamp": [
+          "oklch(15% 0.04 22)",
+          "oklch(26% 0.08 22)",
+          "oklch(38% 0.12 22)",
+          "oklch(50% 0.16 22)",
+          "oklch(62% 0.17 22)",
+          "oklch(74% 0.16 22)",
+          "oklch(85% 0.08 22)",
+          "oklch(95% 0.03 22)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "A contagem de passos durante a geração."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "O único título de cada estado do palco."
+      },
+      "prompt": {
+        "displayName": "Prompt",
+        "purpose": "O texto que o usuário escreve no compositor."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Padrão da interface; botões usam o mesmo tamanho em peso 600."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Rótulos dos campos do painel e ações em texto da legenda."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Dicas abaixo dos campos, aviso e atalho no compositor, linha de log."
+      },
+      "micro": {
+        "displayName": "Micro",
+        "purpose": "Rótulo dos itens do trilho."
+      }
+    },
+    "shadows": [
+      {
+        "name": "result-image",
+        "value": "0 0 0 1px var(--line), 0 24px 60px rgb(0 0 0 / 0.5)",
+        "purpose": "Fio de 1px que segura a borda de imagens escuras, mais uma sombra larga e difusa que solta a imagem do palco."
+      },
+      {
+        "name": "slider-thumb",
+        "value": "0 2px 6px rgb(0 0 0 / 0.5)",
+        "purpose": "Destaca o círculo branco sobre o trilho."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Curva única (--ease): desaceleração longa e sem ultrapassar o alvo."
+      },
+      {
+        "name": "duration-state",
+        "value": "0.2s",
+        "purpose": "Fundo, cor, borda e opacidade em hover, seleção e foco."
+      },
+      {
+        "name": "duration-progress",
+        "value": "0.4s",
+        "purpose": "Largura da barra de passos."
+      },
+      {
+        "name": "reveal",
+        "value": "0.7s cubic-bezier(0.16, 1, 0.3, 1); from { filter: blur(14px); transform: scale(1.015) }",
+        "purpose": "Entrada da imagem nova; o único movimento de entrada do app."
+      },
+      {
+        "name": "press",
+        "value": "transform: scale(0.97)",
+        "purpose": "Resposta dos botões ao pressionar."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "animation: none; transition: none",
+        "purpose": "Com prefers-reduced-motion, todas as animações e transições são desligadas."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact",
+        "value": "1120px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Botão primário",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "A pílula branca: a única ação principal da tela.",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Gerar</button>",
+      "css": ".ds-btn { padding: 9px 20px; border: 0; border-radius: 99px; background: var(--surface-2); color: var(--text); font: 600 14px/1.45 var(--font); cursor: pointer; transition: background 0.2s var(--ease), transform 0.2s var(--ease), opacity 0.2s var(--ease); } .ds-btn:hover:not(:disabled) { background: var(--surface-3); } .ds-btn:active:not(:disabled) { transform: scale(0.97); } .ds-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } .ds-btn-primary { padding-inline: 26px; background: var(--text); color: var(--bg); } .ds-btn-primary:hover:not(:disabled) { background: #fff; } .ds-btn-primary:disabled { background: var(--surface-2); color: var(--text-3); cursor: default; }"
+    },
+    {
+      "name": "Botão secundário",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Pílula cinza para cancelar, tentar de novo e voltar.",
+      "html": "<button class=\"ds-btn-secondary\">Cancelar</button>",
+      "css": ".ds-btn-secondary { padding: 9px 20px; border: 0; border-radius: 99px; background: var(--surface-2); color: var(--text); font: 600 14px/1.45 var(--font); cursor: pointer; transition: background 0.2s var(--ease), transform 0.2s var(--ease); } .ds-btn-secondary:hover { background: var(--surface-3); } .ds-btn-secondary:active { transform: scale(0.97); } .ds-btn-secondary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }"
+    },
+    {
+      "name": "Ação em texto",
+      "kind": "button",
+      "refersTo": "link",
+      "description": "Ações da legenda do resultado, ao lado dos metadados.",
+      "html": "<div class=\"ds-caption\"><span class=\"ds-caption-meta\">1024×1024 · 25 passos · seed 3437251169 · 20s</span><button class=\"ds-link\">Usar seed</button><button class=\"ds-link\">Copiar</button><button class=\"ds-link\">Mostrar na pasta</button></div>",
+      "css": ".ds-caption { display: flex; align-items: center; justify-content: center; gap: 18px; font: 400 12.5px/1.45 var(--font); } .ds-caption-meta { color: var(--text-3); font-variant-numeric: tabular-nums; } .ds-link { padding: 0; border: 0; background: none; font: 600 12.5px/1.45 var(--font); color: var(--text-2); border-radius: var(--r-s); cursor: pointer; transition: color 0.2s var(--ease); } .ds-link:hover { color: var(--text); } .ds-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }"
+    },
+    {
+      "name": "Seletor segmentado",
+      "kind": "chip",
+      "refersTo": "segmented",
+      "description": "Alterna entre Imagem e Vídeo dentro do compositor.",
+      "html": "<div class=\"ds-segmented\" role=\"group\"><button aria-pressed=\"true\">Imagem</button><button aria-pressed=\"false\">Vídeo</button></div>",
+      "css": ".ds-segmented { display: inline-flex; padding: 3px; border-radius: 99px; background: var(--surface-2); } .ds-segmented button { padding: 5px 14px; border: 0; border-radius: 99px; background: none; font: 500 13px/1.45 var(--font); color: var(--text-2); cursor: pointer; transition: background 0.2s var(--ease), color 0.2s var(--ease); } .ds-segmented button[aria-pressed='true'] { background: var(--surface-3); color: var(--text); } .ds-segmented button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }"
+    },
+    {
+      "name": "Campo",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Campos do painel de ajustes: rótulo em cima, controle, dica embaixo. O seletor usa seta própria.",
+      "html": "<div class=\"ds-fields\"><label class=\"ds-field\"><span>Modelo</span><select><option>juggernautXL v8Rundiffusion</option></select></label><label class=\"ds-field\"><span>Seed</span><input type=\"text\" placeholder=\"Aleatória\"><small>O mesmo número repete a mesma imagem.</small></label></div>",
+      "css": ".ds-fields { display: grid; gap: 22px; width: 260px; } .ds-field { display: grid; gap: 8px; font: 400 14px/1.45 var(--font); color: var(--text); } .ds-field > span { font-size: 12.5px; font-weight: 600; color: var(--text-2); } .ds-field small { font-size: 12px; color: var(--text-3); } .ds-field input, .ds-field select { width: 100%; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--r-s); background: var(--surface-2); color: inherit; font: inherit; font-variant-numeric: tabular-nums; text-overflow: ellipsis; outline: 0; transition: border-color 0.2s var(--ease); } .ds-field select { appearance: none; -webkit-appearance: none; padding-right: 34px; background-image: url(\"data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2712%27 height=%2712%27 fill=%27none%27 stroke=%27%23a4a4ae%27 stroke-width=%271.5%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M2.5 4.5 6 8l3.5-3.5%27/%3E%3C/svg%3E\"); background-repeat: no-repeat; background-position: right 12px center; } .ds-field input::placeholder { color: var(--text-3); } .ds-field input:focus-visible, .ds-field select:focus-visible { border-color: var(--accent); }"
+    },
+    {
+      "name": "Slider",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Passos: rótulo com o valor à direita, trilho preenchido até o valor e polegar branco.",
+      "html": "<label class=\"ds-slider\"><span>Passos <output>25</output></span><input type=\"range\" min=\"10\" max=\"50\" value=\"25\" style=\"--fill:37.5%\"></label>",
+      "css": ".ds-slider { display: grid; gap: 8px; width: 260px; font: 600 12.5px/1.45 var(--font); color: var(--text-2); } .ds-slider > span { display: flex; justify-content: space-between; } .ds-slider output { color: var(--text); font-variant-numeric: tabular-nums; } .ds-slider input { appearance: none; -webkit-appearance: none; width: 100%; height: 20px; background: none; } .ds-slider input::-webkit-slider-runnable-track { height: 4px; border-radius: 99px; background: linear-gradient(to right, var(--text) var(--fill, 0%), var(--surface-3) var(--fill, 0%)); } .ds-slider input::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: var(--text); box-shadow: 0 2px 6px rgb(0 0 0 / 0.5); } .ds-slider input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }"
+    },
+    {
+      "name": "Opções de formato",
+      "kind": "chip",
+      "refersTo": "format-option",
+      "description": "Grade de proporções, cada uma com o glifo desenhado na proporção real.",
+      "html": "<div class=\"ds-formats\"><button aria-pressed=\"true\"><i style=\"width:14px;height:14px\"></i>1:1</button><button aria-pressed=\"false\"><i style=\"width:12px;height:16px\"></i>3:4</button><button aria-pressed=\"false\"><i style=\"width:16px;height:12px\"></i>4:3</button><button aria-pressed=\"false\"><i style=\"width:10px;height:18px\"></i>9:16</button><button aria-pressed=\"false\"><i style=\"width:18px;height:10px\"></i>16:9</button></div>",
+      "css": ".ds-formats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; width: 264px; } .ds-formats button { display: grid; grid-template-rows: 20px auto; place-items: center; gap: 6px; padding: 10px 0 8px; border: 0; border-radius: var(--r-s); background: var(--surface-1); font: 400 11.5px/1.45 var(--font); font-variant-numeric: tabular-nums; color: var(--text-2); cursor: pointer; transition: background 0.2s var(--ease), color 0.2s var(--ease); } .ds-formats i { border: 1.5px solid currentColor; border-radius: calc(var(--r-s) * 0.3); } .ds-formats button:hover { color: var(--text); } .ds-formats button[aria-pressed='true'] { background: var(--surface-3); color: var(--text); } .ds-formats button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }"
+    },
+    {
+      "name": "Item do trilho",
+      "kind": "nav",
+      "refersTo": "rail-item",
+      "description": "Navegação lateral entre os modos Criar e Nós: ícone de traço sobre rótulo pequeno.",
+      "html": "<nav class=\"ds-rail\"><button class=\"ds-rail-item\" aria-current=\"page\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"14\" height=\"14\" rx=\"3.5\"/><path d=\"M10 7v6M7 10h6\"/></svg>Criar</button><button class=\"ds-rail-item\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"2.5\" y=\"4\" width=\"6\" height=\"5\" rx=\"1.5\"/><rect x=\"11.5\" y=\"11\" width=\"6\" height=\"5\" rx=\"1.5\"/><path d=\"M8.5 6.5h2a2 2 0 012 2V11\"/></svg>Nós</button></nav>",
+      "css": ".ds-rail { display: flex; flex-direction: column; gap: 4px; width: 76px; padding: 8px; background: var(--bg); } .ds-rail-item { display: grid; justify-items: center; gap: 5px; padding: 10px 0 8px; border: 0; border-radius: var(--r-m); background: none; color: var(--text-2); font: 500 11px/1.45 var(--font); cursor: pointer; transition: background 0.2s var(--ease), color 0.2s var(--ease); } .ds-rail-item:hover { background: var(--surface-1); color: var(--text); } .ds-rail-item[aria-current] { background: var(--surface-2); color: var(--text); } .ds-rail-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }"
+    },
+    {
+      "name": "Compositor",
+      "kind": "custom",
+      "refersTo": "composer",
+      "description": "Onde o usuário escreve o prompt e dispara a geração.",
+      "html": "<div class=\"ds-composer\"><textarea rows=\"2\" placeholder=\"A lighthouse on a cliff at sunset, crashing waves, cinematic photo\"></textarea><div class=\"ds-composer-row\"><span class=\"ds-composer-hint\">Escreva em inglês: este modelo não entende português · Ctrl + Enter</span><button class=\"ds-composer-go\">Gerar</button></div></div>",
+      "css": ".ds-composer { width: 520px; padding: 14px 14px 12px 18px; background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--r-l); color: var(--text); transition: border-color 0.2s var(--ease); } .ds-composer:focus-within { border-color: var(--accent); } .ds-composer textarea { display: block; width: 100%; border: 0; outline: 0; resize: none; background: none; color: inherit; font: 400 15px/1.5 var(--font); caret-color: var(--accent); } .ds-composer textarea::placeholder { color: var(--text-3); } .ds-composer-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; } .ds-composer-hint { margin-left: auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 400 12px/1.45 var(--font); color: var(--text-3); } .ds-composer-go { padding: 9px 26px; border: 0; border-radius: 99px; background: var(--text); color: var(--bg); font: 600 14px/1.45 var(--font); cursor: pointer; transition: background 0.2s var(--ease), transform 0.2s var(--ease); } .ds-composer-go:hover { background: #fff; } .ds-composer-go:active { transform: scale(0.97); } .ds-composer-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }"
+    },
+    {
+      "name": "Contagem de passos",
+      "kind": "custom",
+      "refersTo": "stage",
+      "description": "Assinatura: o progresso da geração em numeral grande sobre o palco, com barra em pílula recuada na base.",
+      "html": "<section class=\"ds-stage\"><div class=\"ds-running\"><p class=\"ds-count\">12<span> / 25</span></p><p>passos · 9s</p></div><div class=\"ds-bar\"><i style=\"width:48%\"></i></div></section>",
+      "css": ".ds-stage { position: relative; display: grid; place-items: center; width: 520px; height: 300px; background: var(--surface-1); border-radius: var(--r-l); overflow: hidden; } .ds-running { display: grid; justify-items: center; gap: 4px; color: var(--text-2); font: 400 14px/1.45 var(--font); } .ds-running p { margin: 0; } .ds-count { font: 650 88px/1 var(--font-display); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; color: var(--text); } .ds-count span { font-size: 28px; letter-spacing: -0.02em; color: var(--text-3); } .ds-bar { position: absolute; inset: auto 28px 28px; height: 4px; border-radius: 99px; background: var(--surface-3); overflow: hidden; } .ds-bar i { display: block; height: 100%; border-radius: 99px; background: var(--text); transition: width 0.4s var(--ease); }"
+    },
+    {
+      "name": "Mensagem de erro",
+      "kind": "custom",
+      "refersTo": "stage",
+      "description": "Faixa de erro ancorada na base do palco.",
+      "html": "<p class=\"ds-error\" role=\"alert\">Faltou memória de vídeo para este formato.</p>",
+      "css": ".ds-error { margin: 0; padding: 10px 14px; border-radius: var(--r-s); background: color-mix(in srgb, var(--danger) 16%, var(--bg)); color: var(--danger); font: 400 13px/1.45 var(--font); overflow-wrap: anywhere; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "A Sala Escura",
+    "overview": "O Frames é uma bancada de revelação: tudo em volta fica apagado para que a imagem gerada seja a única coisa colorida na tela. O fundo é quase preto com um traço frio, as superfícies sobem em degraus curtos de cinza, e o que é interativo se distingue por tom, não por cor. A organização é a que o usuário de ComfyUI já conhece (trilho à esquerda, trabalho no centro, ajustes à direita); o acabamento é que muda: cantos generosos, pílulas, numerais tabulares e nenhuma moldura sobrando.\n\nA densidade é de ferramenta, não de vitrine: texto de 14px, rótulos de 12.5px, um único título por estado do palco. O app fala a verdade em números reais (placa, memória, passos, seed, segundos) e os trata como tipografia, não como enfeite.",
+    "keyCharacteristics": [
+      "Escuro neutro e frio; a imagem gerada é a única cor forte.",
+      "Interface plana, em degraus de tom; só a imagem gerada flutua.",
+      "Ação principal em pílula branca, uma por tela.",
+      "Seleção em cinza mais claro; azul reservado para foco.",
+      "Fonte do sistema Windows, peso 650 nos títulos, numerais tabulares em todo dado.",
+      "Movimento curto com desaceleração longa, sem quique."
+    ],
+    "rules": [
+      {
+        "name": "A Regra da Única Cor",
+        "body": "A imagem gerada é a única cor forte da tela. Verde e vermelho só aparecem como status (um ponto, uma mensagem de erro); azul só aparece como foco.",
+        "section": "colors"
+      },
+      {
+        "name": "A Regra do Degrau",
+        "body": "Selecionado é um degrau de cinza acima, com texto em `text`. Hover também sobe um degrau. Cor nunca indica seleção.",
+        "section": "colors"
+      },
+      {
+        "name": "A Regra do Branco Único",
+        "body": "Só uma pílula branca por tela: a ação que faz o trabalho acontecer. Enquanto gera, ela some e dá lugar ao \"Cancelar\" em cinza.",
+        "section": "colors"
+      },
+      {
+        "name": "A Regra do Numeral Fixo",
+        "body": "Todo número que muda ou se compara (passos, seed, dimensões, segundos, memória) usa `font-variant-numeric: tabular-nums`, para não dançar enquanto atualiza.",
+        "section": "typography"
+      },
+      {
+        "name": "A Regra do Título Único",
+        "body": "O palco mostra um título por vez, e mais nada acima do corpo. Sem subtítulo, sem etiqueta acima do título.",
+        "section": "typography"
+      },
+      {
+        "name": "A Regra do Tom",
+        "body": "Para separar ou levantar parte da interface, suba um degrau de cinza. Sombra é reservada à imagem gerada; linha divisória não é ferramenta deste sistema.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do separar áreas da interface subindo um degrau de tom (`bg`, `surface-1`, `surface-2`, `surface-3`).",
+      "Do marcar seleção com `surface-3` e texto `text`.",
+      "Do manter uma única pílula branca por tela, na ação principal.",
+      "Do usar `accent` na borda de todo campo em foco, inclusive o compositor.",
+      "Do usar `tabular-nums` em todo número que atualiza ou se compara.",
+      "Do usar a curva `--ease` com 0.2s para mudança de estado.",
+      "Do usar pílula para o que se aperta e canto de 10px para o que se preenche.",
+      "Do derivar tons de status dos tokens (`color-mix` com `bg`) em vez de escrever um hex novo.",
+      "Do respeitar `prefers-reduced-motion` desligando animação e transição."
+    ],
+    "donts": [
+      "Don't usar `accent` como preenchimento de botão ou como marca de selecionado; ele é só foco, cursor e seleção de texto.",
+      "Don't colocar sombra em contêiner, campo ou botão; sombra é da imagem gerada e do polegar do slider.",
+      "Don't introduzir cor nova na interface; cor forte é a da imagem, e `ok` e `danger` são só status.",
+      "Don't usar curva com quique ou que ultrapasse o alvo.",
+      "Don't empilhar mais de um título no palco."
+    ],
+    "northStarStatus": "Nome proposto pelo registro do sistema; a confirmar com o dono."
+  }
+}
