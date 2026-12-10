@@ -7,9 +7,11 @@ import produto from './assets/styles/produto.jpg'
 import realista from './assets/styles/realista.jpg'
 import retrato from './assets/styles/retrato.jpg'
 import { FlowEditor } from './flow/FlowEditor'
-import type { BootInfo, Entry, Status } from './frames'
+import { Templates } from './Templates'
+import { VIDEO_SIZES } from '../engine/video.mjs'
+import type { BootInfo, Entry, Status, VideoStatus } from './frames'
 
-type View = 'image' | 'video' | 'flow' | 'history' | 'favorites' | 'models'
+type View = 'image' | 'video' | 'flow' | 'history' | 'favorites' | 'models' | 'templates'
 
 const FORMATS = [
   { key: '16:9', label: 'Widescreen', w: 18, h: 10, size: [1344, 768] },
@@ -29,6 +31,13 @@ const STYLES = [
   { key: 'Ilustração', img: ilustracao, add: 'digital illustration, clean lines, vibrant colors', example: 'a fox sleeping under a giant mushroom in an autumn forest' },
 ]
 
+const VIDEO_FORMATS = [
+  { key: '16:9', label: 'Widescreen', w: 18, h: 10 },
+  { key: '9:16', label: 'Vertical', w: 10, h: 18 },
+  { key: '1:1', label: 'Quadrado', w: 14, h: 14 },
+]
+const VIDEO_TEMPLATE = 'video_wan2_2_5B_ti2v'
+
 const SAMPLER_NAMES: Record<string, string> = {
   balanced: 'Equilibrado',
   detailed: 'Detalhado',
@@ -41,8 +50,29 @@ const message = (err: unknown) => String(err instanceof Error ? err.message : er
 const modelName = (file: string) => file.replace(/\.(safetensors|ckpt)$/i, '').replace(/[_-]+/g, ' ')
 const src = (e: Entry) => `frames://output/${encodeURIComponent(e.file)}`
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+const gbs = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1).replace('.', ',')} GB`
 const gb = (n: number) => n.toFixed(1).replace('.', ',')
 const snap = (n: number) => Math.max(512, Math.round(n / 64) * 64)
+
+/** Miniatura de uma geração: vídeo toca ao passar o mouse. */
+function Thumb({ e, style }: { e: Entry; style?: CSSProperties }) {
+  if (e.kind !== 'video') return <img src={src(e)} alt="" loading="lazy" style={style} />
+  return (
+    <video
+      src={src(e)}
+      muted
+      loop
+      playsInline
+      preload="metadata"
+      style={style}
+      onMouseEnter={ev => ev.currentTarget.play().catch(() => {})}
+      onMouseLeave={ev => {
+        ev.currentTarget.pause()
+        ev.currentTarget.currentTime = 0
+      }}
+    />
+  )
+}
 
 // Troca de tela com transição do próprio navegador (some sozinha quando o movimento está reduzido).
 const transition = (fn: () => void) => {
@@ -65,6 +95,14 @@ const icons = {
     <>
       <path d="M3.5 10a6.5 6.5 0 1 0 2-4.7L3.5 7" />
       <path d="M3.5 3.5V7H7M10 6.5V10l2.5 1.5" />
+    </>
+  ),
+  grid: (
+    <>
+      <rect x="3.5" y="3.5" width="5.5" height="5.5" rx="1.5" />
+      <rect x="11" y="3.5" width="5.5" height="5.5" rx="1.5" />
+      <rect x="3.5" y="11" width="5.5" height="5.5" rx="1.5" />
+      <rect x="11" y="11" width="5.5" height="5.5" rx="1.5" />
     </>
   ),
   star: <path d="m10 3 2.1 4.3 4.7.7-3.4 3.3.8 4.7L10 13.8 5.8 16l.8-4.7L3.2 8l4.7-.7z" />,
@@ -147,6 +185,19 @@ export function App() {
   const [history, setHistory] = useState<Entry[]>([])
   const [current, setCurrent] = useState<Entry | null>(null)
   const [copied, setCopied] = useState(false)
+  // Fluxo pronto escolhido na galeria, entregue ao editor ao abrir a aba Fluxo.
+  const [incoming, setIncoming] = useState<{ key: number; name: string; json: unknown } | null>(null)
+
+  // Vídeo (Wan 2.2 5B)
+  const [videoStatus, setVideoStatus] = useState<VideoStatus | null>(null)
+  const [videoDl, setVideoDl] = useState<{ pct: number; index: number; count: number } | null>(null)
+  const [vFormat, setVFormat] = useState('16:9')
+  const [vQuality, setVQuality] = useState<'draft' | 'full'>('draft')
+  const [vSeconds, setVSeconds] = useState(3)
+  const [vSteps, setVSteps] = useState(20)
+  const [startImage, setStartImage] = useState<{ url: string; bytes: Uint8Array; name: string } | null>(null)
+  const isVideo = view === 'video'
+  const showPanel = view === 'image' || (isVideo && !!videoStatus?.ready)
 
   const start = () => {
     setBootError('')
@@ -175,6 +226,20 @@ export function App() {
   }, [boot])
 
   useEffect(() => {
+    if (!boot) return
+    window.api.videoStatus().then(setVideoStatus).catch(() => {})
+    return window.api.onDownload(ev => {
+      if (ev.template !== VIDEO_TEMPLATE) return
+      if ('received' in ev) setVideoDl({ pct: ev.total ? Math.floor((ev.received / ev.total) * 100) : 0, index: ev.index, count: ev.count })
+      else {
+        setVideoDl(null)
+        if ('error' in ev) setError(ev.error)
+        window.api.videoStatus().then(setVideoStatus).catch(() => {})
+      }
+    })
+  }, [boot])
+
+  useEffect(() => {
     if (!busy) return
     setElapsed(0)
     const timer = setInterval(() => setElapsed(s => s + 1), 1000)
@@ -183,7 +248,7 @@ export function App() {
 
   const go = (next: View) => transition(() => setView(next))
 
-  const canGenerate = !!boot && !busy && !!model && prompt.trim().length > 0
+  const canGenerate = !!boot && !busy && prompt.trim().length > 0 && (isVideo ? !!videoStatus?.ready : !!model)
   const chosenStyle = STYLES.find(s => s.key === style)
   const fmt = FORMATS.find(f => f.key === format)!
   const [outW, outH] = quality === 'draft' ? fmt.size.map(n => snap(n * 0.75)) : fmt.size
@@ -195,6 +260,21 @@ export function App() {
     setProgress(null)
     setPreview('')
     try {
+      if (isVideo) {
+        const entry = await window.api.generateVideo({
+          prompt: chosenStyle ? `${prompt.trim()}, ${chosenStyle.add}` : prompt,
+          negative,
+          format: vFormat,
+          quality: vQuality,
+          seconds: vSeconds,
+          steps: vSteps,
+          seed: seed === '' ? null : Number(seed),
+          image: startImage?.bytes ?? null,
+        })
+        setHistory(list => [entry, ...list.filter(e => e.file !== entry.file)])
+        transition(() => setCurrent(entry))
+        return
+      }
       const entries = await window.api.generate({
         model,
         prompt: chosenStyle ? `${prompt.trim()}, ${chosenStyle.add}` : prompt,
@@ -246,6 +326,25 @@ export function App() {
     setCurrent(c => (c && c.file === entry.file ? { ...c, fav: !entry.fav } : c))
   }
 
+  async function openTemplate(name: string, title: string) {
+    try {
+      setIncoming({ key: Date.now(), name: title, json: await window.api.templateJson(name) })
+      go('flow')
+    } catch (err) {
+      setError(message(err))
+    }
+  }
+
+  async function pickStart(file: File | undefined) {
+    if (!file) return
+    if (startImage) URL.revokeObjectURL(startImage.url)
+    setStartImage({ url: URL.createObjectURL(file), bytes: new Uint8Array(await file.arrayBuffer()), name: file.name })
+  }
+  const clearStart = () => {
+    if (startImage) URL.revokeObjectURL(startImage.url)
+    setStartImage(null)
+  }
+
   const open = (entry: Entry) => {
     setCurrent(entry)
     go('image')
@@ -273,7 +372,7 @@ export function App() {
         {list.map(e => (
           <li key={e.file}>
             <button onClick={() => open(e)}>
-              <img src={src(e)} alt="" loading="lazy" style={{ aspectRatio: `${e.width} / ${e.height}` }} />
+              <Thumb e={e} style={{ aspectRatio: `${e.width} / ${e.height}` }} />
               <span>{e.prompt}</span>
               <small>
                 {e.width}×{e.height} · {e.steps} passos · seed {e.seed} · {e.seconds}s
@@ -290,7 +389,7 @@ export function App() {
     )
 
   return (
-    <div className="app" data-view={view}>
+    <div className="app" data-view={view} data-panel={showPanel || undefined}>
       <aside className="side">
         <div className="brand">
           <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
@@ -311,6 +410,7 @@ export function App() {
             },
             homeActive,
           )}
+          {nav('templates', 'Fluxos prontos', icons.grid)}
           {nav('history', 'Histórico', icons.history)}
           {nav('favorites', 'Favoritos', icons.star)}
           {nav('models', 'Modelos', icons.models)}
@@ -321,7 +421,7 @@ export function App() {
             <h2>Favoritos</h2>
             {favorites.slice(0, 4).map(e => (
               <button key={e.file} onClick={() => open(e)} title={e.prompt}>
-                <img src={src(e)} alt="" />
+                <Thumb e={e} />
                 <span>{e.prompt}</span>
               </button>
             ))}
@@ -366,16 +466,46 @@ export function App() {
             <p className="log">{log}</p>
           </div>
         ) : view === 'flow' ? (
-          <FlowEditor models={boot.models} onSaved={entries => setHistory(list => [...entries, ...list.filter(e => !entries.some(n => n.file === e.file))])} />
-        ) : view === 'video' ? (
+          <FlowEditor
+            models={boot.models}
+            incoming={incoming}
+            onIncomingDone={() => setIncoming(null)}
+            onSaved={entries => setHistory(list => [...entries, ...list.filter(e => !entries.some(n => n.file === e.file))])}
+          />
+        ) : view === 'templates' ? (
+          <Templates onOpen={openTemplate} />
+        ) : isVideo && !videoStatus?.ready ? (
           <div className="notice art">
             <img src={heroArt} alt="" />
-            <h1>Vídeo ainda não está pronto</h1>
-            <p>Esta versão do Frames só gera imagem. A geração de vídeo entra em uma próxima versão.</p>
-            <button className="btn" onClick={() => go('image')}>
-              <Icon>{icons.image}</Icon>
-              Ir para imagem
-            </button>
+            {!videoStatus ? (
+              <h1>Verificando o modelo de vídeo</h1>
+            ) : !videoStatus.available ? (
+              <>
+                <h1>Vídeo indisponível</h1>
+                <p>O fluxo de vídeo não veio com o motor instalado.</p>
+              </>
+            ) : (
+              <>
+                <h1>Baixe o modelo de vídeo</h1>
+                <p>
+                  O Frames gera vídeo com o Wan 2.2 5B: texto para vídeo e imagem para vídeo, no seu computador. É um download único de {gbs(videoStatus.size)}.
+                </p>
+                {videoDl ? (
+                  <div className="dl" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={videoDl.pct}>
+                    <span>
+                      Baixando arquivo {videoDl.index} de {videoDl.count} · {videoDl.pct}%
+                    </span>
+                    <i style={{ width: `${videoDl.pct}%` }} />
+                    <button className="btn small" onClick={() => window.api.cancelDownload(VIDEO_TEMPLATE)}>Cancelar</button>
+                  </div>
+                ) : (
+                  <button className="btn primary" onClick={() => window.api.download(VIDEO_TEMPLATE).catch(err => setError(message(err)))}>
+                    Baixar Wan 2.2 5B
+                  </button>
+                )}
+                <p className="log">Arquivos que faltam: {videoStatus.missing.join(', ')}</p>
+              </>
+            )}
           </div>
         ) : view === 'history' ? (
           <section className="page">
@@ -471,10 +601,15 @@ export function App() {
                 </div>
               ) : current ? (
                 <figure className="result" key={current.file}>
-                  <img src={src(current)} alt={current.prompt} />
+                  {current.kind === 'video' ? (
+                    <video src={src(current)} controls autoPlay loop muted playsInline aria-label={current.prompt} />
+                  ) : (
+                    <img src={src(current)} alt={current.prompt} />
+                  )}
                   <figcaption>
                     <span className="caption-meta">
-                      {current.width}×{current.height} · {current.steps} passos · seed {current.seed} · {current.seconds}s
+                      {current.width}×{current.height}
+                      {current.kind === 'video' ? ` · ${current.duration}s de vídeo` : ''} · {current.steps} passos · seed {current.seed} · {current.seconds}s
                     </span>
                     <button className="btn small" aria-pressed={!!current.fav} onClick={() => toggleFav(current)}>
                       <Icon size={15}>{icons.star}</Icon>
@@ -484,10 +619,12 @@ export function App() {
                       <Icon size={15}>{icons.seed}</Icon>
                       Usar seed
                     </button>
-                    <button className="btn small" onClick={() => copy(current.file)}>
-                      <Icon size={15}>{copied ? icons.check : icons.copy}</Icon>
-                      {copied ? 'Imagem copiada' : 'Copiar imagem'}
-                    </button>
+                    {current.kind !== 'video' && (
+                      <button className="btn small" onClick={() => copy(current.file)}>
+                        <Icon size={15}>{copied ? icons.check : icons.copy}</Icon>
+                        {copied ? 'Imagem copiada' : 'Copiar imagem'}
+                      </button>
+                    )}
                     <button className="btn small" onClick={() => window.api.reveal(current.file)}>
                       <Icon size={15}>{icons.folder}</Icon>
                       Mostrar na pasta
@@ -497,8 +634,8 @@ export function App() {
               ) : (
                 <div className="hero">
                   <img src={heroArt} alt="" />
-                  <h1>Crie imagens com IA, no seu computador.</h1>
-                  <p>Simples para começar. Para montar seu próprio fluxo de nós, use a aba Fluxo.</p>
+                  <h1>{isVideo ? 'Crie vídeos com IA, no seu computador.' : 'Crie imagens com IA, no seu computador.'}</h1>
+                  <p>{isVideo ? 'Descreva a cena e o movimento. Uma imagem inicial no painel vira o primeiro quadro.' : 'Simples para começar. Para montar seu próprio fluxo de nós, use a aba Fluxo.'}</p>
                 </div>
               )}
               {error && !busy && (
@@ -513,7 +650,7 @@ export function App() {
                 value={prompt}
                 onChange={e => setPrompt(e.target.value)}
                 onKeyDown={onPromptKey}
-                placeholder="Describe the image in English: a lighthouse on a cliff at sunset"
+                placeholder={isVideo ? 'Describe the scene and camera motion in English: a fox running through snow, slow tracking shot' : 'Describe the image in English: a lighthouse on a cliff at sunset'}
                 aria-label="Descrição do que gerar"
                 rows={2}
                 maxLength={5000}
@@ -564,7 +701,7 @@ export function App() {
                   {history.slice(0, 8).map(e => (
                     <li key={e.file}>
                       <button aria-pressed={current?.file === e.file} onClick={() => transition(() => setCurrent(e))} disabled={busy} title={e.prompt}>
-                        <img src={src(e)} alt={e.prompt} loading="lazy" />
+                        <Thumb e={e} />
                       </button>
                     </li>
                   ))}
@@ -575,7 +712,88 @@ export function App() {
         )}
       </main>
 
-      <aside className="panel" aria-label="Ajustes" hidden={view !== 'image'}>
+      <aside className="panel" aria-label="Ajustes" hidden={!showPanel}>
+        {isVideo ? (
+          <>
+            <div className="field">
+              <span>Modelo</span>
+              <div className="model-card">
+                <img src={`frames://template/${VIDEO_TEMPLATE}-1.webp`} alt="" />
+                <span>
+                  <b>Wan 2.2 5B</b>
+                  <small>Vídeo · texto e imagem para vídeo</small>
+                </span>
+              </div>
+            </div>
+
+            <fieldset className="field">
+              <legend>Formato</legend>
+              <div className="formats three">
+                {VIDEO_FORMATS.map(f => (
+                  <button key={f.key} aria-pressed={vFormat === f.key} onClick={() => setVFormat(f.key)} disabled={busy} title={f.label}>
+                    <i style={{ width: f.w, height: f.h }} />
+                    {f.key}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+
+            <fieldset className="field">
+              <legend>
+                Qualidade <output>{VIDEO_SIZES[vFormat][vQuality].join(' × ')}</output>
+              </legend>
+              <div className="tabs slide wide" style={{ '--i': vQuality === 'draft' ? 0 : 1, '--n': 2 } as CSSProperties}>
+                <button aria-pressed={vQuality === 'draft'} onClick={() => setVQuality('draft')} disabled={busy}>Rascunho</button>
+                <button aria-pressed={vQuality === 'full'} onClick={() => setVQuality('full')} disabled={busy}>Padrão</button>
+              </div>
+              <small>Padrão é 720p, o tamanho nativo do modelo, e demora bem mais.</small>
+            </fieldset>
+
+            <fieldset className="field">
+              <legend>
+                Duração <output>{vSeconds}s</output>
+              </legend>
+              <div className="tabs slide wide" style={{ '--i': vSeconds - 2, '--n': 4 } as CSSProperties}>
+                {[2, 3, 4, 5].map(s => (
+                  <button key={s} aria-pressed={vSeconds === s} onClick={() => setVSeconds(s)} disabled={busy}>
+                    {s}s
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+
+            <label className="field">
+              <span>
+                Passos <output>{vSteps}</output>
+              </span>
+              <input type="range" min={10} max={40} value={vSteps} onChange={e => setVSteps(Number(e.target.value))} disabled={busy} style={fill(vSteps, 10, 40)} />
+              <small>Mais passos, mais detalhe e mais tempo.</small>
+            </label>
+
+            <div className="field">
+              <span>Imagem inicial</span>
+              {startImage ? (
+                <div className="start-img">
+                  <img src={startImage.url} alt="Imagem inicial do vídeo" />
+                  <button className="btn small" onClick={clearStart} disabled={busy}>Remover</button>
+                </div>
+              ) : (
+                <label className="btn small file">
+                  <Icon size={15}>{icons.image}</Icon>
+                  Escolher imagem
+                  <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy} onChange={e => pickStart(e.target.files?.[0])} />
+                </label>
+              )}
+              <small>Opcional. Vira o primeiro quadro do vídeo.</small>
+            </div>
+
+            <label className="field">
+              <span>Evitar</span>
+              <textarea value={negative} onChange={e => setNegative(e.target.value)} placeholder="Vazio usa o padrão do modelo" rows={3} maxLength={5000} disabled={busy} />
+            </label>
+          </>
+        ) : (
+          <>
         <div className="tabs slide wide" role="group" aria-label="Nível dos ajustes" style={{ '--i': level === 'basic' ? 0 : 1, '--n': 2 } as CSSProperties}>
           <button aria-pressed={level === 'basic'} onClick={() => setLevel('basic')}>Básico</button>
           <button aria-pressed={level === 'advanced'} onClick={() => setLevel('advanced')}>Avançado</button>
@@ -712,6 +930,8 @@ export function App() {
               <span>Evitar</span>
               <textarea value={negative} onChange={e => setNegative(e.target.value)} placeholder="blurry, low quality" rows={3} maxLength={5000} disabled={busy} />
             </label>
+          </>
+        )}
           </>
         )}
       </aside>

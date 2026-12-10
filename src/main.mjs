@@ -1,9 +1,11 @@
 // @ts-check
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, protocol, shell } from 'electron'
-import { existsSync, mkdirSync, readFileSync, statfsSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statfsSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { checkpoints, options, runGraph, txt2img } from './engine/client.mjs'
+import { downloadModel } from './engine/download.mjs'
+import { VIDEO_TEMPLATE, videoPrompt } from './engine/video.mjs'
 import { enginePaths, framesHome, install, isInstalled } from './engine/install.mjs'
 import { startEngine } from './engine/run.mjs'
 
@@ -17,12 +19,14 @@ const TOP = 56
 const FORMATS = { '16:9': [1344, 768], '1:1': [1024, 1024], '4:5': [896, 1152], '9:16': [768, 1344], '4:3': [1152, 896] }
 
 const home = framesHome()
-const { data } = enginePaths(home)
+const { data, engine: engineDir } = enginePaths(home)
+const sitePackages = path.join(engineDir, '.venv', 'Lib', 'site-packages')
+const templatesDir = path.join(sitePackages, 'comfyui_workflow_templates_json', 'templates')
 const outputDir = path.join(data, 'output')
 const historyFile = path.join(data, 'frames-history.json')
 const outputFile = (/** @type {unknown} */ name) => path.join(outputDir, path.basename(String(name)))
 
-/** @typedef {{ file: string, prompt: string, seed: number, steps: number, cfg: number, width: number, height: number, model: string, seconds: number, at: number, fav?: boolean }} Entry */
+/** @typedef {{ file: string, prompt: string, seed: number, steps: number, cfg: number, width: number, height: number, model: string, seconds: number, at: number, fav?: boolean, kind?: 'video', duration?: number }} Entry */
 
 // Amostradores oferecidos na interface: nome do motor e o agendador que combina com ele.
 /** @type {Record<string, [string, string]>} */
@@ -261,6 +265,216 @@ ipcMain.handle('frames:flow-save', async (_e, name, content) => {
   return path.basename(res.filePath).replace(/\.frames$/i, '')
 })
 
+// Fluxos prontos: os modelos de fluxo que vêm com o motor, só os que rodam no PC (sem nó de serviço pago).
+
+/** @typedef {{ name: string, url: string, directory: string }} ModelFile */
+/** @typedef {{ name: string, title: string, description: string, category: string, tags: string[], size: number, thumb: string | null, models: ModelFile[] }} Template */
+
+const rebrand = (/** @type {unknown} */ s) => String(s ?? '').replace(/ComfyUI/g, 'Frames')
+
+/** Miniaturas por nome de arquivo, espalhadas pelos pacotes de mídia do motor. @type {Map<string, string> | undefined} */
+let thumbs
+const thumbFiles = () => {
+  if (thumbs) return thumbs
+  thumbs = new Map()
+  for (const pkg of existsSync(sitePackages) ? readdirSync(sitePackages) : []) {
+    if (!pkg.startsWith('comfyui_workflow_templates_media_') || pkg.endsWith('.dist-info')) continue
+    const dir = path.join(sitePackages, pkg, 'templates')
+    if (existsSync(dir)) for (const f of readdirSync(dir)) thumbs.set(f, path.join(dir, f))
+  }
+  return thumbs
+}
+
+/** Modelos que um fluxo pede (o editor do ComfyUI guarda nos nós, inclusive dentro de subgrafos). @param {any} wf */
+const templateModels = wf => {
+  /** @type {Map<string, ModelFile>} */
+  const found = new Map()
+  for (const n of [...(wf.nodes ?? []), ...(wf.definitions?.subgraphs ?? []).flatMap((/** @type {any} */ s) => s.nodes ?? [])]) {
+    for (const m of n.properties?.models ?? []) if (m?.name && m?.url && m?.directory) found.set(m.name, { name: m.name, url: m.url, directory: m.directory })
+  }
+  return [...found.values()]
+}
+
+/** @type {Promise<Template[]> | undefined} */
+let templates
+const loadTemplates = () =>
+  (templates ??= (async () => {
+    const known = await (catalog ??= fetch(`${engine?.url}/object_info`).then(r => r.json()))
+    const file = ['index.pt-BR.json', 'index.json'].map(f => path.join(templatesDir, f)).find(existsSync)
+    if (!file) return []
+    /** @type {Template[]} */
+    const list = []
+    const seen = new Set()
+    for (const group of JSON.parse(readFileSync(file, 'utf8'))) {
+      for (const t of group.templates ?? []) {
+        if (seen.has(t.name) || t.name.startsWith('api_') || t.openSource === false) continue
+        seen.add(t.name)
+        const json = path.join(templatesDir, `${t.name}.json`)
+        if (!existsSync(json)) continue
+        const wf = JSON.parse(readFileSync(json, 'utf8'))
+        const types = [...(wf.nodes ?? []), ...(wf.definitions?.subgraphs ?? []).flatMap((/** @type {any} */ s) => s.nodes ?? [])].map(n => n.type)
+        // Nó de serviço pago (conta e cobrança fora do Frames): o fluxo fica de fora.
+        if (types.some(ty => String(known[ty]?.python_module ?? '').startsWith('comfy_api_nodes'))) continue
+        const thumb = thumbFiles().has(`${t.name}-1.webp`) ? `frames://template/${encodeURIComponent(`${t.name}-1.webp`)}` : null
+        list.push({
+          name: t.name,
+          title: rebrand(t.title ?? t.name),
+          description: rebrand(t.description),
+          category: String(group.title ?? ''),
+          tags: (t.tags ?? []).map(String),
+          size: Number(t.size) || 0,
+          thumb,
+          models: templateModels(wf),
+        })
+      }
+    }
+    return list
+  })().catch(err => {
+    templates = undefined
+    throw err
+  }))
+
+/** Arquivos já instalados em cada pasta de modelo, perguntando ao motor (inclui pastas extras). @param {string[]} dirs */
+async function installed(dirs) {
+  /** @type {Map<string, Set<string>>} */
+  const out = new Map()
+  for (const dir of new Set(dirs)) {
+    const res = engine ? await fetch(`${engine.url}/models/${encodeURIComponent(dir)}`) : null
+    out.set(dir, new Set(res?.ok ? (await res.json()).map((/** @type {string} */ f) => path.basename(f)) : []))
+  }
+  return out
+}
+
+ipcMain.handle('frames:templates', async () => {
+  await boot()
+  const list = await loadTemplates()
+  const have = await installed(list.flatMap(t => t.models.map(m => m.directory)))
+  return list.map(t => ({ ...t, models: t.models.map(m => ({ name: m.name, directory: m.directory, installed: !!have.get(m.directory)?.has(m.name) })) }))
+})
+
+ipcMain.handle('frames:template-json', async (_e, name) => {
+  const t = (await loadTemplates()).find(x => x.name === name)
+  if (!t) throw new Error('Fluxo pronto não encontrado.')
+  return JSON.parse(readFileSync(path.join(templatesDir, `${t.name}.json`), 'utf8'))
+})
+
+/** Downloads em andamento, por fluxo. @type {Map<string, AbortController>} */
+const downloads = new Map()
+
+// Baixa o que falta de um fluxo. Os endereços vêm do próprio arquivo do fluxo, nunca da interface.
+ipcMain.handle('frames:download', async (_e, name) => {
+  await boot()
+  const t = (await loadTemplates()).find(x => x.name === name)
+  if (!t) throw new Error('Fluxo pronto não encontrado.')
+  if (downloads.has(name)) return
+  const ctrl = new AbortController()
+  downloads.set(name, ctrl)
+  const have = await installed(t.models.map(m => m.directory))
+  const missing = t.models.filter(m => !have.get(m.directory)?.has(m.name))
+  try {
+    for (const [i, m] of missing.entries()) {
+      let last = 0
+      await downloadModel(m, path.join(data, 'models'), {
+        signal: ctrl.signal,
+        onProgress: ({ received, total }) => {
+          // Avisa a interface no máximo 4 vezes por segundo.
+          if (Date.now() - last < 250 && received !== total) return
+          last = Date.now()
+          send('frames:download', { template: name, file: m.name, index: i + 1, count: missing.length, received, total })
+        },
+      })
+    }
+    // Arquivos novos: o catálogo e a lista de modelos do motor precisam ser lidos de novo.
+    catalog = undefined
+    const info = booting && (await booting)
+    if (info && engine) info.models = await checkpoints(engine.url)
+    send('frames:download', { template: name, done: true })
+  } catch (err) {
+    send('frames:download', { template: name, error: ctrl.signal.aborted ? 'Download cancelado. Clique em Baixar para continuar de onde parou.' : /** @type {Error} */ (err).message })
+  } finally {
+    downloads.delete(name)
+  }
+})
+
+// Vídeo: Wan 2.2 5B, montado a partir do fluxo pronto que vem com o motor.
+
+ipcMain.handle('frames:video-status', async () => {
+  await boot()
+  const t = (await loadTemplates()).find(x => x.name === VIDEO_TEMPLATE)
+  if (!t) return { available: false, ready: false, missing: [], size: 0 }
+  const have = await installed(t.models.map(m => m.directory))
+  const missing = t.models.filter(m => !have.get(m.directory)?.has(m.name)).map(m => m.name)
+  return { available: true, ready: !missing.length, missing, size: t.size, template: t.name }
+})
+
+/** Envia a imagem inicial ao motor (pasta de entrada dele) e devolve o nome que o motor deu. @param {Uint8Array} bytes */
+async function uploadStartImage(bytes) {
+  if (!engine) throw new Error('O motor não está ligado.')
+  if (!(bytes instanceof Uint8Array) || bytes.length > 25 * 2 ** 20) throw new Error('Imagem inválida ou grande demais (até 25 MB).')
+  const ext = bytes[0] === 0x89 && bytes[1] === 0x50 ? 'png' : bytes[0] === 0xff && bytes[1] === 0xd8 ? 'jpg' : bytes[8] === 0x57 && bytes[9] === 0x45 ? 'webp' : null
+  if (!ext) throw new Error('Use uma imagem PNG, JPG ou WEBP.')
+  const form = new FormData()
+  form.append('image', new Blob([Buffer.from(bytes)]), `frames_inicio_${Date.now()}.${ext}`)
+  form.append('overwrite', 'true')
+  const res = await fetch(`${engine.url}/upload/image`, { method: 'POST', body: form })
+  if (!res.ok) throw new Error('O motor recusou a imagem inicial.')
+  return String((await res.json()).name)
+}
+
+ipcMain.handle('frames:generate-video', async (_e, input) => {
+  await boot()
+  if (!engine) throw new Error('O motor não está ligado.')
+  const t = (await loadTemplates()).find(x => x.name === VIDEO_TEMPLATE)
+  if (!t) throw new Error('O fluxo de vídeo não veio com o motor instalado.')
+  const have = await installed(t.models.map(m => m.directory))
+  if (t.models.some(m => !have.get(m.directory)?.has(m.name))) throw new Error('Baixe o modelo de vídeo antes (Wan 2.2 5B).')
+  const prompt = String(input?.prompt ?? '').trim().slice(0, 5000)
+  if (!prompt) throw new Error('Escreva o que você quer ver no vídeo.')
+  const seed = Number.isSafeInteger(input?.seed) && input.seed >= 0 ? input.seed : Math.floor(Math.random() * 2 ** 32)
+  const image = input?.image ? await uploadStartImage(input.image) : null
+  const template = JSON.parse(readFileSync(path.join(templatesDir, `${t.name}.json`), 'utf8'))
+  const known = await (catalog ??= fetch(`${engine.url}/object_info`).then(r => r.json()))
+  const built = videoPrompt(template, known, {
+    prompt,
+    negative: String(input?.negative ?? '').slice(0, 5000),
+    format: String(input?.format ?? '16:9'),
+    quality: input?.quality === 'draft' ? 'draft' : 'full',
+    seconds: Number(input?.seconds) || 3,
+    steps: Number(input?.steps) || undefined,
+    seed,
+    image,
+  })
+  const started = Date.now()
+  const outputs = await runGraph(
+    engine.url,
+    built.prompt,
+    (done, total) => send('frames:progress', { done, total }),
+    ({ mime, bytes }) => send('frames:preview', `data:${mime};base64,${bytes.toString('base64')}`),
+  )
+  const video = outputs.find(o => o.type === 'output' && !o.subfolder && /\.(mp4|webm|mov)$/i.test(o.filename))
+  if (!video) throw new Error('O motor terminou sem devolver o vídeo.')
+  const ks = built.prompt[built.samplerId].inputs
+  /** @type {Entry} */
+  const entry = {
+    kind: 'video',
+    file: video.filename,
+    prompt,
+    seed,
+    steps: Number(ks.steps),
+    cfg: Number(ks.cfg),
+    width: built.width,
+    height: built.height,
+    duration: built.seconds,
+    model: 'Wan 2.2 5B',
+    seconds: Math.round((Date.now() - started) / 1000),
+    at: Date.now(),
+  }
+  addHistory([entry])
+  return entry
+})
+
+ipcMain.handle('frames:download-cancel', (_e, name) => downloads.get(name)?.abort())
+
 ipcMain.handle('frames:reveal', (_e, name) => shell.showItemInFolder(outputFile(name)))
 
 ipcMain.handle('frames:models-folder', async (_e, kind) => {
@@ -279,7 +493,14 @@ ipcMain.handle('frames:copy', (_e, name) => {
 protocol.registerSchemesAsPrivileged([{ scheme: 'frames', privileges: { standard: true, secure: true } }])
 
 app.whenReady().then(async () => {
-  protocol.handle('frames', request => net.fetch(pathToFileURL(outputFile(decodeURIComponent(new URL(request.url).pathname))).href))
+  protocol.handle('frames', request => {
+    const url = new URL(request.url)
+    const name = path.basename(decodeURIComponent(url.pathname))
+    // frames://template/<arquivo>: miniatura de fluxo pronto; frames://output/<arquivo>: imagem gerada.
+    const file = url.hostname === 'template' ? thumbFiles().get(name) : outputFile(name)
+    if (!file || !existsSync(file)) return new Response('', { status: 404 })
+    return net.fetch(pathToFileURL(file).href)
+  })
   Menu.setApplicationMenu(null)
   win = new BrowserWindow({
     width: 1440,

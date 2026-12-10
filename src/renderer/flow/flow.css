@@ -200,7 +200,8 @@
   gap: 6px;
   padding: 10px;
 }
-.fnode-images img {
+.fnode-images img,
+.fnode-images video {
   width: 100%;
   border-radius: var(--r-s);
   box-shadow: 0 0 0 1px var(--line);

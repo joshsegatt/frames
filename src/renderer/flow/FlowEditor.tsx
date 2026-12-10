@@ -256,9 +256,13 @@ function FramesNode({ id, data, selected }: NodeProps<FNode>) {
       )}
       {data.images?.length ? (
         <div className="fnode-images">
-          {data.images.map((src, n) => (
-            <img key={n} src={src} alt="Resultado do nó" />
-          ))}
+          {data.images.map((src, n) =>
+            /\.(mp4|webm|mov)($|\?)/i.test(src) ? (
+              <video key={n} src={src} controls loop muted playsInline aria-label="Vídeo do nó" />
+            ) : (
+              <img key={n} src={src} alt="Resultado do nó" />
+            ),
+          )}
         </div>
       ) : def.outputNode && widgets.length === 0 ? (
         <p className="fnode-msg">A imagem aparece aqui depois de executar.</p>
@@ -356,7 +360,10 @@ function Icon({ d }: { d: string }) {
   )
 }
 
-function Editor({ catalog, models, onSaved }: { catalog: Catalog; models: string[]; onSaved: (entries: Entry[]) => void }) {
+type Incoming = { key: number; name: string; json: unknown } | null
+type EditorProps = { catalog: Catalog; models: string[]; onSaved: (entries: Entry[]) => void; incoming: Incoming; onIncomingDone: () => void }
+
+function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorProps) {
   const initial = useMemo(() => loadFlow(catalog, models), [catalog, models])
   const [nodes, setNodes, onNodesChange] = useNodesState<FNode>(toNodes(initial.nodes))
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(styled(catalog, toNodes(initial.nodes), initial.edges))
@@ -454,11 +461,11 @@ function Editor({ catalog, models, onSaved }: { catalog: Catalog; models: string
     setNote(null)
   }
 
-  // Abre bytes de um arquivo (janela de abrir ou arrastar e soltar): .frames, .json do ComfyUI ou imagem .png com fluxo.
-  const openBytes = (file: string, bytes: Uint8Array) => {
+  // Abre um fluxo já lido (arquivo, imagem ou fluxo pronto da galeria).
+  const openJson = (flowName: string, json: unknown) => {
     try {
-      const got: Imported = importFlow(readFlowFile(file, bytes), catalog)
-      show(got, file.replace(/\.(frames|json|png)$/i, ''))
+      const got: Imported = importFlow(json, catalog)
+      show(got, flowName)
       // Sem o nome do motor na tela: o formato é dito pelo tipo de arquivo.
       const from = { frames: 'Fluxo do Frames', comfy: 'Fluxo importado', 'comfy-api': 'Fluxo importado (formato de API)' }[got.kind]
       setNote({ kind: got.warnings.some(w => /não tem/.test(w)) ? 'error' : 'ok', text: [`${from} aberto: ${got.nodes.length} nós.`, ...got.warnings].join(' ') })
@@ -466,6 +473,21 @@ function Editor({ catalog, models, onSaved }: { catalog: Catalog; models: string
       setNote({ kind: 'error', text: message(err) })
     }
   }
+
+  // Bytes de um arquivo (janela de abrir ou arrastar e soltar): .frames, .json do ComfyUI ou imagem .png com fluxo.
+  const openBytes = (file: string, bytes: Uint8Array) => {
+    try {
+      openJson(file.replace(/\.(frames|json|png)$/i, ''), readFlowFile(file, bytes))
+    } catch (err) {
+      setNote({ kind: 'error', text: message(err) })
+    }
+  }
+
+  useEffect(() => {
+    if (!incoming) return
+    openJson(incoming.name, incoming.json)
+    onIncomingDone()
+  }, [incoming?.key]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const openFile = async () => {
     try {
@@ -628,7 +650,7 @@ function Editor({ catalog, models, onSaved }: { catalog: Catalog; models: string
   )
 }
 
-export function FlowEditor({ models, onSaved }: { models: string[]; onSaved: (entries: Entry[]) => void }) {
+export function FlowEditor({ models, onSaved, incoming, onIncomingDone }: Omit<EditorProps, 'catalog'>) {
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -641,7 +663,7 @@ export function FlowEditor({ models, onSaved }: { models: string[]; onSaved: (en
   if (!catalog) return <p className="flow-loading">Lendo os nós do motor…</p>
   return (
     <ReactFlowProvider>
-      <Editor catalog={catalog} models={models} onSaved={onSaved} />
+      <Editor catalog={catalog} models={models} onSaved={onSaved} incoming={incoming} onIncomingDone={onIncomingDone} />
     </ReactFlowProvider>
   )
 }

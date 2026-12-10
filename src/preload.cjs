@@ -23,6 +23,12 @@ contextBridge.exposeInMainWorld('api', {
   catalog: call('frames:catalog'),
   runFlow: call('frames:run-flow'),
   openFlow: call('frames:flow-open'),
+  templates: call('frames:templates'),
+  videoStatus: call('frames:video-status'),
+  generateVideo: call('frames:generate-video'),
+  templateJson: call('frames:template-json'),
+  download: call('frames:download'),
+  cancelDownload: call('frames:download-cancel'),
   saveFlow: (/** @type {string} */ name, /** @type {unknown} */ content) => ipcRenderer.invoke('frames:flow-save', name, content),
   reveal: call('frames:reveal'),
   copy: call('frames:copy'),
@@ -33,4 +39,5 @@ contextBridge.exposeInMainWorld('api', {
   onProgress: on('frames:progress'),
   onPreview: on('frames:preview'),
   onNode: on('frames:node'),
+  onDownload: on('frames:download'),
 })
