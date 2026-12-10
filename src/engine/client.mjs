@@ -2,38 +2,81 @@
 // Conversa com o motor pela API HTTP/WebSocket do ComfyUI.
 
 /**
- * @typedef {{ ckpt: string, prompt: string, negative?: string, width?: number, height?: number, steps?: number, cfg?: number, seed?: number }} Txt2ImgParams
+ * @typedef {{ ckpt: string, prompt: string, negative?: string, width?: number, height?: number, steps?: number, cfg?: number, seed?: number,
+ *   batch?: number, sampler?: string, scheduler?: string, lora?: { name: string, strength: number } | null }} Txt2ImgParams
  */
 
 /**
- * Grafo "texto para imagem" para modelos do tipo checkpoint (SD 1.5, SDXL).
+ * Grafo "texto para imagem" para modelos do tipo checkpoint (SD 1.5, SDXL). Com LoRA, ele entra entre o modelo e o resto.
  * @param {Txt2ImgParams} p
  */
-export function txt2img({ ckpt, prompt, negative = '', width = 1024, height = 1024, steps = 25, cfg = 6, seed = Math.floor(Math.random() * 2 ** 32) }) {
-  return {
+export function txt2img({ ckpt, prompt, negative = '', width = 1024, height = 1024, steps = 25, cfg = 6, seed = Math.floor(Math.random() * 2 ** 32),
+  batch = 1, sampler = 'dpmpp_2m', scheduler = 'karras', lora = null }) {
+  /** @type {Record<string, { class_type: string, inputs: Record<string, unknown> }>} */
+  const graph = {
     ckpt: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: ckpt } },
-    pos: { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['ckpt', 1] } },
-    neg: { class_type: 'CLIPTextEncode', inputs: { text: negative, clip: ['ckpt', 1] } },
-    latent: { class_type: 'EmptyLatentImage', inputs: { width, height, batch_size: 1 } },
+  }
+  let model = ['ckpt', 0]
+  let clip = ['ckpt', 1]
+  if (lora) {
+    graph.lora = { class_type: 'LoraLoader', inputs: { model, clip, lora_name: lora.name, strength_model: lora.strength, strength_clip: lora.strength } }
+    model = ['lora', 0]
+    clip = ['lora', 1]
+  }
+  Object.assign(graph, {
+    pos: { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip } },
+    neg: { class_type: 'CLIPTextEncode', inputs: { text: negative, clip } },
+    latent: { class_type: 'EmptyLatentImage', inputs: { width, height, batch_size: batch } },
     sampler: {
       class_type: 'KSampler',
-      inputs: { model: ['ckpt', 0], positive: ['pos', 0], negative: ['neg', 0], latent_image: ['latent', 0], seed, steps, cfg, sampler_name: 'dpmpp_2m', scheduler: 'karras', denoise: 1 },
+      inputs: { model, positive: ['pos', 0], negative: ['neg', 0], latent_image: ['latent', 0], seed, steps, cfg, sampler_name: sampler, scheduler, denoise: 1 },
     },
     decode: { class_type: 'VAEDecode', inputs: { samples: ['sampler', 0], vae: ['ckpt', 2] } },
     save: { class_type: 'SaveImage', inputs: { images: ['decode', 0], filename_prefix: 'Frames' } },
-  }
+  })
+  return graph
+}
+
+/**
+ * Valores que um campo de escolha de um nó aceita (lista de modelos, LoRAs, amostradores).
+ * @param {string} url
+ * @param {string} node
+ * @param {string} input
+ * @returns {Promise<string[]>}
+ */
+export async function options(url, node, input) {
+  const info = await (await fetch(`${url}/object_info/${node}`)).json()
+  const spec = info[node].input.required[input]
+  // O motor já usou dois formatos: [[nomes]] e ["COMBO", { options: [nomes] }].
+  return Array.isArray(spec[0]) ? spec[0] : (spec[1]?.options ?? [])
 }
 
 /**
  * Modelos checkpoint que o motor enxerga.
  * @param {string} url
- * @returns {Promise<string[]>}
  */
-export async function checkpoints(url) {
-  const info = await (await fetch(`${url}/object_info/CheckpointLoaderSimple`)).json()
-  const spec = info.CheckpointLoaderSimple.input.required.ckpt_name
-  // O motor já usou dois formatos: [[nomes]] e ["COMBO", { options: [nomes] }].
-  return Array.isArray(spec[0]) ? spec[0] : (spec[1]?.options ?? [])
+export const checkpoints = url => options(url, 'CheckpointLoaderSimple', 'ckpt_name')
+
+/**
+ * Lê uma prévia binária do WebSocket do motor: [u32 evento][conteúdo], big-endian.
+ * Evento 1: [u32 tipo (1 JPEG, 2 PNG)][imagem]. Evento 4: [u32 tamanho][JSON com prompt_id][imagem].
+ * @param {ArrayBuffer} buf
+ * @returns {{ mime: string, bytes: Buffer, promptId?: string } | null}
+ */
+export function parsePreview(buf) {
+  if (buf.byteLength < 8) return null
+  const view = new DataView(buf)
+  const event = view.getUint32(0)
+  if (event === 1) {
+    return { mime: view.getUint32(4) === 2 ? 'image/png' : 'image/jpeg', bytes: Buffer.from(buf, 8) }
+  }
+  if (event === 4) {
+    const size = view.getUint32(4)
+    if (8 + size > buf.byteLength) return null
+    const meta = JSON.parse(Buffer.from(buf, 8, size).toString('utf8'))
+    return { mime: meta.image_type ?? 'image/jpeg', bytes: Buffer.from(buf, 8 + size), promptId: meta.prompt_id }
+  }
+  return null
 }
 
 /**
@@ -41,11 +84,13 @@ export async function checkpoints(url) {
  * @param {string} url
  * @param {Record<string, unknown>} graph
  * @param {(done: number, total: number) => void} [onProgress]
+ * @param {(preview: { mime: string, bytes: Buffer }) => void} [onPreview]
  * @returns {Promise<{ filename: string, bytes: Buffer }[]>}
  */
-export async function runGraph(url, graph, onProgress = () => {}) {
+export async function runGraph(url, graph, onProgress = () => {}, onPreview = () => {}) {
   const clientId = crypto.randomUUID()
   const ws = new WebSocket(`${url.replace('http', 'ws')}/ws?clientId=${clientId}`)
+  ws.binaryType = 'arraybuffer'
   try {
     await new Promise((resolve, reject) => {
       ws.onopen = resolve
@@ -63,7 +108,12 @@ export async function runGraph(url, graph, onProgress = () => {}) {
     await new Promise((resolve, reject) => {
       ws.onclose = () => reject(new Error('O motor fechou durante a geração.'))
       ws.onmessage = ev => {
-        if (typeof ev.data !== 'string') return // prévias binárias
+        if (typeof ev.data !== 'string') {
+          const preview = parsePreview(ev.data)
+          // Só este cliente recebe as prévias; com metadados, confere também o pedido.
+          if (preview && (!preview.promptId || preview.promptId === id)) onPreview(preview)
+          return
+        }
         const { type, data } = JSON.parse(ev.data)
         if (data?.prompt_id !== id) return
         if (type === 'progress') onProgress(data.value, data.max)

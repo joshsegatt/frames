@@ -12,3 +12,63 @@ test('txt2img liga todos os nós a nós que existem', () => {
   assert.equal(graph.sampler.inputs.seed, 7)
   assert.equal(graph.pos.inputs.text, 'um gato')
 })
+
+test('parsePreview lê prévia simples (evento 1, JPEG)', async () => {
+  const { parsePreview } = await import('../src/engine/client.mjs')
+  const buf = new ArrayBuffer(11)
+  const view = new DataView(buf)
+  view.setUint32(0, 1)
+  view.setUint32(4, 1)
+  new Uint8Array(buf, 8).set([0xff, 0xd8, 0xff])
+  const p = parsePreview(buf)
+  assert.equal(p?.mime, 'image/jpeg')
+  assert.deepEqual([...p.bytes], [0xff, 0xd8, 0xff])
+})
+
+test('parsePreview lê prévia com metadados (evento 4) e o prompt_id', async () => {
+  const { parsePreview } = await import('../src/engine/client.mjs')
+  const meta = Buffer.from(JSON.stringify({ prompt_id: 'abc', image_type: 'image/png' }))
+  const buf = new ArrayBuffer(8 + meta.length + 2)
+  const view = new DataView(buf)
+  view.setUint32(0, 4)
+  view.setUint32(4, meta.length)
+  new Uint8Array(buf, 8).set(meta)
+  new Uint8Array(buf, 8 + meta.length).set([1, 2])
+  const p = parsePreview(buf)
+  assert.equal(p?.promptId, 'abc')
+  assert.equal(p?.mime, 'image/png')
+  assert.deepEqual([...p.bytes], [1, 2])
+})
+
+test('parsePreview ignora outros eventos e pacotes curtos ou cortados', async () => {
+  const { parsePreview } = await import('../src/engine/client.mjs')
+  const other = new ArrayBuffer(12)
+  new DataView(other).setUint32(0, 3)
+  assert.equal(parsePreview(other), null)
+  assert.equal(parsePreview(new ArrayBuffer(4)), null)
+  const cut = new ArrayBuffer(10)
+  new DataView(cut).setUint32(0, 4)
+  new DataView(cut).setUint32(4, 999)
+  assert.equal(parsePreview(cut), null)
+})
+
+test('txt2img com LoRA põe o LoRA entre o modelo e o resto do grafo', () => {
+  const graph = txt2img({ ckpt: 'm.safetensors', prompt: 'x', seed: 1, batch: 3, lora: { name: 'estilo.safetensors', strength: 0.8 } })
+  assert.deepEqual(graph.lora.inputs.model, ['ckpt', 0])
+  assert.deepEqual(graph.sampler.inputs.model, ['lora', 0])
+  assert.deepEqual(graph.pos.inputs.clip, ['lora', 1])
+  assert.deepEqual(graph.neg.inputs.clip, ['lora', 1])
+  assert.equal(graph.lora.inputs.strength_model, 0.8)
+  assert.equal(graph.latent.inputs.batch_size, 3)
+  for (const [id, node] of Object.entries(graph)) {
+    for (const [name, value] of Object.entries(node.inputs)) {
+      if (Array.isArray(value)) assert.ok(value[0] in graph, `${id}.${name} aponta para "${value[0]}", que não existe`)
+    }
+  }
+})
+
+test('txt2img sem LoRA não cria o nó', () => {
+  const graph = txt2img({ ckpt: 'm.safetensors', prompt: 'x', seed: 1 })
+  assert.equal('lora' in graph, false)
+  assert.deepEqual(graph.sampler.inputs.model, ['ckpt', 0])
+})

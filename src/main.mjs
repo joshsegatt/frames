@@ -3,7 +3,7 @@ import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, net, protoco
 import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { checkpoints, runGraph, txt2img } from './engine/client.mjs'
+import { checkpoints, options, runGraph, txt2img } from './engine/client.mjs'
 import { enginePaths, framesHome, install, isInstalled } from './engine/install.mjs'
 import { startEngine } from './engine/run.mjs'
 
@@ -22,7 +22,11 @@ const outputDir = path.join(data, 'output')
 const historyFile = path.join(data, 'frames-history.json')
 const outputFile = (/** @type {unknown} */ name) => path.join(outputDir, path.basename(String(name)))
 
-/** @typedef {{ file: string, prompt: string, seed: number, steps: number, cfg: number, width: number, height: number, model: string, seconds: number, at: number }} Entry */
+/** @typedef {{ file: string, prompt: string, seed: number, steps: number, cfg: number, width: number, height: number, model: string, seconds: number, at: number, fav?: boolean }} Entry */
+
+// Amostradores oferecidos na interface: nome do motor e o agendador que combina com ele.
+/** @type {Record<string, [string, string]>} */
+const SAMPLERS = { balanced: ['dpmpp_2m', 'karras'], detailed: ['dpmpp_2m_sde', 'karras'], creative: ['euler_ancestral', 'normal'], fast: ['euler', 'simple'] }
 
 /** @returns {Entry[]} */
 function readHistory() {
@@ -37,7 +41,7 @@ function readHistory() {
 let win
 /** @type {{ url: string, stop: () => void } | undefined} */
 let engine
-/** @type {Promise<{ gpu: string, vramGb: number, models: string[], version: string }> | undefined} */
+/** @type {Promise<{ gpu: string, vramGb: number, models: string[], loras: string[], samplers: string[], version: string }> | undefined} */
 let booting
 
 /** @param {string} channel @param {unknown} payload */
@@ -68,6 +72,9 @@ function boot() {
       gpu: String(device?.name ?? 'Placa não identificada').replace(/^\w+:\d+\s+/, '').replace(/\s+:.*$/, ''),
       vramGb: Math.round((device?.vram_total ?? 0) / 2 ** 30),
       models: await checkpoints(engine.url),
+      loras: await options(engine.url, 'LoraLoader', 'lora_name'),
+      // Só os amostradores que este motor tem de fato.
+      samplers: await options(engine.url, 'KSampler', 'sampler_name').then(have => Object.keys(SAMPLERS).filter(k => have.includes(SAMPLERS[k][0]))),
       version: app.getVersion(),
     }
   })().catch(err => {
@@ -94,30 +101,51 @@ ipcMain.handle('frames:status', async () => {
   }
 })
 
+/** Lado em pixels, múltiplo de 64 (exigência do modelo). @param {number} n */
+const snap = n => Math.max(512, Math.round(n / 64) * 64)
+
 ipcMain.handle('frames:generate', async (_e, input) => {
-  const { models } = await boot()
+  const { models, loras, samplers } = await boot()
   if (!engine) throw new Error('O motor não está ligado.')
   // Só passam ao motor os campos esperados, já validados.
   const ckpt = String(input?.model)
   if (!models.includes(ckpt)) throw new Error('Escolha um modelo da lista.')
   const prompt = String(input?.prompt ?? '').trim().slice(0, 5000)
   if (!prompt) throw new Error('Escreva o que você quer gerar.')
-  const [width, height] = FORMATS[input?.format] ?? FORMATS['1:1']
+  let [width, height] = FORMATS[input?.format] ?? FORMATS['1:1']
+  // Rascunho: 75% do lado, cerca de metade dos pixels. Mais rápido e cabe em placa menor.
+  if (input?.quality === 'draft') [width, height] = [snap(width * 0.75), snap(height * 0.75)]
   const steps = Math.min(60, Math.max(4, Math.round(Number(input?.steps)) || 25))
   const cfg = Math.min(15, Math.max(1, Number(input?.cfg) || 6))
+  const batch = Math.min(4, Math.max(1, Math.round(Number(input?.batch)) || 1))
   const seed = Number.isSafeInteger(input?.seed) && input.seed >= 0 ? input.seed : Math.floor(Math.random() * 2 ** 32)
   const negative = String(input?.negative ?? '').slice(0, 5000)
+  const [sampler, scheduler] = SAMPLERS[samplers.includes(input?.sampler) ? input.sampler : 'balanced']
+  const loraName = input?.lora?.name
+  const lora = loraName ? { name: String(loraName), strength: Math.min(2, Math.max(0, Number(input.lora.strength) || 1)) } : null
+  if (lora && !loras.includes(lora.name)) throw new Error('Escolha um LoRA da lista.')
 
   const started = Date.now()
-  const [image] = await runGraph(engine.url, txt2img({ ckpt, prompt, negative, width, height, steps, cfg, seed }), (done, total) =>
-    send('frames:progress', { done, total }),
+  const images = await runGraph(
+    engine.url,
+    txt2img({ ckpt, prompt, negative, width, height, steps, cfg, seed, batch, sampler, scheduler, lora }),
+    (done, total) => send('frames:progress', { done, total }),
+    ({ mime, bytes }) => send('frames:preview', `data:${mime};base64,${bytes.toString('base64')}`),
   )
-  if (!image) throw new Error('O motor terminou sem devolver imagem.')
-  /** @type {Entry} */
-  const entry = { file: image.filename, prompt, seed, steps, cfg, width, height, model: ckpt, seconds: Math.round((Date.now() - started) / 1000), at: Date.now() }
+  if (!images.length) throw new Error('O motor terminou sem devolver imagem.')
+  const seconds = Math.round((Date.now() - started) / 1000)
+  // Em lote, o motor usa a mesma seed e muda o ruído por posição; cada imagem guarda a seed do pedido.
+  /** @type {Entry[]} */
+  const entries = images.map(image => ({ file: image.filename, prompt, seed, steps, cfg, width, height, model: ckpt, seconds, at: Date.now() }))
   // shortcut: histórico num JSON único, limitado a 500 itens; trocar por banco quando houver projetos e busca.
-  writeFileSync(historyFile, JSON.stringify([entry, ...readHistory()].slice(0, 500)))
-  return entry
+  writeFileSync(historyFile, JSON.stringify([...entries, ...readHistory()].slice(0, 500)))
+  return entries
+})
+
+ipcMain.handle('frames:favorite', (_e, file, fav) => {
+  const list = readHistory().map(e => (e.file === path.basename(String(file)) ? { ...e, fav: !!fav } : e))
+  writeFileSync(historyFile, JSON.stringify(list))
+  return list
 })
 
 ipcMain.handle('frames:cancel', async () => {
@@ -176,8 +204,8 @@ ipcMain.handle('frames:nodes', async (_e, show) => {
 
 ipcMain.handle('frames:reveal', (_e, name) => shell.showItemInFolder(outputFile(name)))
 
-ipcMain.handle('frames:models-folder', async () => {
-  const folder = path.join(data, 'models', 'checkpoints')
+ipcMain.handle('frames:models-folder', async (_e, kind) => {
+  const folder = path.join(data, 'models', kind === 'loras' ? 'loras' : 'checkpoints')
   mkdirSync(folder, { recursive: true })
   await shell.openPath(folder)
 })

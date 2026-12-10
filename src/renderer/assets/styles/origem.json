@@ -1,0 +1,26 @@
+{
+  "realista": {
+    "origin": "Gerada pelo motor do Frames (juggernautXL_v8Rundiffusion.safetensors, 1152x896, 28 passos, seed 1000)",
+    "prompt": "a woman reading by a window on a rainy afternoon, photorealistic, natural light, 50mm photo, high detail"
+  },
+  "cinematico": {
+    "origin": "Gerada pelo motor do Frames (juggernautXL_v8Rundiffusion.safetensors, 1152x896, 28 passos, seed 1001)",
+    "prompt": "a lone figure in a long coat on a wet neon street at night, cinematic still, dramatic lighting, shallow depth of field, film grain"
+  },
+  "produto": {
+    "origin": "Gerada pelo motor do Frames (juggernautXL_v8Rundiffusion.safetensors, 1152x896, 28 passos, seed 1002)",
+    "prompt": "a matte black wristwatch on a dark stone slab, studio product photo, softbox lighting, sharp focus, black background"
+  },
+  "retrato": {
+    "origin": "Gerada pelo motor do Frames (juggernautXL_v8Rundiffusion.safetensors, 1152x896, 28 passos, seed 1003)",
+    "prompt": "close portrait of an elderly fisherman with a grey beard, portrait photo, 85mm lens, soft light, detailed skin"
+  },
+  "arquitetura": {
+    "origin": "Gerada pelo motor do Frames (juggernautXL_v8Rundiffusion.safetensors, 1152x896, 28 passos, seed 1004)",
+    "prompt": "a concrete modernist house with large glass windows in a pine forest, architectural photography, wide angle, golden hour"
+  },
+  "ilustracao": {
+    "origin": "Gerada pelo motor do Frames (juggernautXL_v8Rundiffusion.safetensors, 1152x896, 28 passos, seed 1005)",
+    "prompt": "a fox sleeping under a giant mushroom in an autumn forest, digital illustration, clean lines, vibrant colors"
+  }
+}

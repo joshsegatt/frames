@@ -72,13 +72,15 @@ try {
   console.log('rodapé:', await js('document.querySelector(".foot").innerText.replace(/\\n/g, " | ")'))
   await sleep(1200) // arte do início assentada
   await shot('01-vazio')
-  await js('document.querySelector(".styles button").click()')
+  await js('document.querySelector(".cards .card:nth-child(3)").click()')
   await sleep(300)
   await shot('10-estilo')
-  await js('document.querySelector(".styles button").click()')
+  await js('document.querySelector(".cards .card:nth-child(3)").click()')
 
   await generate(PROMPTS[0])
   await waitFor('contagem de passos', '/\\d/.test(document.querySelector(".count")?.innerText ?? "")', 300)
+  await waitFor('prévia ao vivo da geração', '!!document.querySelector(".running .preview")', 120)
+  await sleep(2500) // deixa a prévia ganhar forma
   await shot('02-gerando')
   await waitFor('imagem pronta', '!!document.querySelector(".result img")', 300)
   await sleep(1200) // deixa a animação de entrada terminar
@@ -91,14 +93,19 @@ try {
   await shot('05-historico')
 
   // Ações do resultado: "Usar seed" preenche o campo; "Copiar" responde.
-  await js('document.querySelectorAll(".result .btn")[0].click()')
   await js('document.querySelectorAll(".result .btn")[1].click()')
+  await js('document.querySelectorAll(".result .btn")[2].click()')
   await js('document.querySelectorAll(".panel .tabs button")[1].click()')
   await sleep(400)
   const seedField = await js('document.querySelector(".panel input[type=text]").value')
-  const copyLabel = await js('document.querySelectorAll(".result .btn")[1]?.innerText')
+  const copyLabel = await js('document.querySelectorAll(".result .btn")[2]?.innerText')
   console.log('seed no campo:', seedField, '| botão copiar:', copyLabel)
   if (!seedField || copyLabel !== 'Imagem copiada') throw new Error('Ações do resultado não responderam (Usar seed ou Copiar imagem).')
+
+  // Favoritar: o botão muda e a imagem aparece na lista da lateral (gravado em disco).
+  await js('document.querySelectorAll(".result .btn")[0].click()')
+  await waitFor('favorito na lateral', 'document.querySelector(".result .btn")?.innerText.includes("Favorita") && !!document.querySelector(".side-list button")', 10)
+  console.log('favoritos na lateral:', await js('document.querySelectorAll(".side-list button").length'))
 
   // Janela mínima (1120x700), com o painel em Avançado.
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
@@ -113,6 +120,9 @@ try {
   await sleep(600)
   await shot('08-historico-pagina')
   await js('document.querySelectorAll(".nav-item")[2].click()')
+  await sleep(600)
+  await shot('11-favoritos')
+  await js('document.querySelectorAll(".nav-item")[3].click()')
   await sleep(300)
   await shot('09-modelos')
   await js('document.querySelectorAll(".nav-item")[0].click()')

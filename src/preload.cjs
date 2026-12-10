@@ -24,7 +24,9 @@ contextBridge.exposeInMainWorld('api', {
   reveal: call('frames:reveal'),
   copy: call('frames:copy'),
   openModelsFolder: call('frames:models-folder'),
+  favorite: (/** @type {string} */ file, /** @type {boolean} */ fav) => ipcRenderer.invoke('frames:favorite', file, fav),
   onPhase: on('frames:phase'),
   onLog: on('frames:log'),
   onProgress: on('frames:progress'),
+  onPreview: on('frames:preview'),
 })

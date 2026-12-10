@@ -25,7 +25,7 @@ export async function startEngine({ home = framesHome(), log = console.log } = {
   mkdirSync(data, { recursive: true })
   const port = await freePort()
   const url = `http://127.0.0.1:${port}`
-  const args = ['main.py', '--port', String(port), '--base-directory', data, '--disable-auto-launch']
+  const args = ['main.py', '--port', String(port), '--base-directory', data, '--disable-auto-launch', '--preview-method', 'auto']
   // Opcional: reaproveita modelos de outra instalação (formato extra_model_paths.yaml do ComfyUI).
   const extra = path.join(home, 'extra_model_paths.yaml')
   if (existsSync(extra)) args.push('--extra-model-paths-config', extra)
