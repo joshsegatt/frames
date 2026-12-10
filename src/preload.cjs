@@ -11,13 +11,19 @@ const on = channel => (/** @type {(value: unknown) => void} */ callback) => {
   return () => ipcRenderer.removeListener(channel, handler)
 }
 
+/** @param {string} channel */
+const call = channel => (/** @type {unknown} */ arg) => ipcRenderer.invoke(channel, arg)
+
 contextBridge.exposeInMainWorld('api', {
-  boot: () => ipcRenderer.invoke('frames:boot'),
-  generate: (/** @type {unknown} */ params) => ipcRenderer.invoke('frames:generate', params),
-  cancel: () => ipcRenderer.invoke('frames:cancel'),
-  showNodes: (/** @type {boolean} */ show) => ipcRenderer.invoke('frames:nodes', show),
-  reveal: (/** @type {string} */ file) => ipcRenderer.invoke('frames:reveal', file),
-  copy: (/** @type {string} */ file) => ipcRenderer.invoke('frames:copy', file),
+  boot: call('frames:boot'),
+  history: call('frames:history'),
+  status: call('frames:status'),
+  generate: call('frames:generate'),
+  cancel: call('frames:cancel'),
+  showNodes: call('frames:nodes'),
+  reveal: call('frames:reveal'),
+  copy: call('frames:copy'),
+  openModelsFolder: call('frames:models-folder'),
   onPhase: on('frames:phase'),
   onLog: on('frames:log'),
   onProgress: on('frames:progress'),

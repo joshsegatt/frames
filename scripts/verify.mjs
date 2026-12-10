@@ -57,7 +57,7 @@ try {
   const { cdp, js, shot, waitFor } = await connect(main)
 
   const generate = async prompt => {
-    const before = await js('document.querySelectorAll(".history li").length')
+    const before = await js('document.querySelector(".result img")?.src ?? ""')
     await js(`(() => {
       const t = document.querySelector('.composer textarea')
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(prompt)})
@@ -68,9 +68,14 @@ try {
     return before
   }
 
-  await waitFor('motor ligado', '!!document.querySelector(".status .dot")', 600)
-  console.log('topo:', await js('document.querySelector(".topbar").innerText.replace(/\\n/g, " | ")'))
+  await waitFor('motor ligado', '!!document.querySelector(".foot .ready")', 600)
+  console.log('rodapé:', await js('document.querySelector(".foot").innerText.replace(/\\n/g, " | ")'))
+  await sleep(1200) // arte do início assentada
   await shot('01-vazio')
+  await js('document.querySelector(".styles button").click()')
+  await sleep(300)
+  await shot('10-estilo')
+  await js('document.querySelector(".styles button").click()')
 
   await generate(PROMPTS[0])
   await waitFor('contagem de passos', '/\\d/.test(document.querySelector(".count")?.innerText ?? "")', 300)
@@ -80,30 +85,42 @@ try {
   console.log('legenda:', await js('document.querySelector(".caption-meta").innerText'))
   await shot('03-resultado')
 
-  await generate(PROMPTS[1])
-  await waitFor('segunda imagem no histórico', 'document.querySelectorAll(".history li").length === 2 && !!document.querySelector(".result img")', 300)
+  const before = await generate(PROMPTS[1])
+  await waitFor('segunda imagem pronta', `!!document.querySelector(".result img") && document.querySelector(".result img").src !== ${JSON.stringify(before)}`, 300)
   await sleep(1200)
   await shot('05-historico')
 
   // Ações do resultado: "Usar seed" preenche o campo; "Copiar" responde.
-  await js('document.querySelectorAll(".result .link")[0].click()')
-  await js('document.querySelectorAll(".result .link")[1].click()')
+  await js('document.querySelectorAll(".result .btn")[0].click()')
+  await js('document.querySelectorAll(".result .btn")[1].click()')
+  await js('document.querySelectorAll(".panel .tabs button")[1].click()')
   await sleep(400)
-  console.log('seed no campo:', await js('document.querySelector(".panel input[type=text]").value'), '| botão copiar:', await js('document.querySelectorAll(".result .link")[1].innerText'))
+  const seedField = await js('document.querySelector(".panel input[type=text]").value')
+  const copyLabel = await js('document.querySelectorAll(".result .btn")[1]?.innerText')
+  console.log('seed no campo:', seedField, '| botão copiar:', copyLabel)
+  if (!seedField || copyLabel !== 'Imagem copiada') throw new Error('Ações do resultado não responderam (Usar seed ou Copiar imagem).')
 
-  // Janela mínima (1000x660).
-  await cdp('Emulation.setDeviceMetricsOverride', { width: 1000, height: 660, deviceScaleFactor: 1, mobile: false })
+  // Janela mínima (1120x700), com o painel em Avançado.
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   await sleep(400)
   await shot('06-janela-minima')
   await cdp('Emulation.clearDeviceMetricsOverride')
 
-  await js('document.querySelectorAll(".segmented button")[1].click()')
+  await js('document.querySelectorAll(".top .tabs button")[1].click()')
   await sleep(300)
   await shot('04-video')
-  await js('document.querySelectorAll(".segmented button")[0].click()')
+  await js('document.querySelectorAll(".nav-item")[1].click()')
+  await sleep(600)
+  await shot('08-historico-pagina')
+  await js('document.querySelectorAll(".nav-item")[2].click()')
+  await sleep(300)
+  await shot('09-modelos')
+  await js('document.querySelectorAll(".nav-item")[0].click()')
+  await sleep(600)
+  await shot('00-inicio')
 
-  // Modo Nós: o editor do motor entra na área de trabalho da mesma janela.
-  await js('document.querySelectorAll(".rail-item")[1].click()')
+  // Modo Fluxo: o editor do motor entra na área de trabalho da mesma janela.
+  await js('document.querySelectorAll(".top .tabs button")[2].click()')
   let nodesTarget
   for (let i = 0; i < 80 && !nodesTarget; i++) {
     await sleep(250)
@@ -112,7 +129,7 @@ try {
   if (!nodesTarget) throw new Error('O modo Nós não abriu.')
   const nodes = await connect(nodesTarget)
   await nodes.waitFor('editor de nós carregado', '!!document.querySelector(".comfyui-logo")', 60)
-  console.log('modo Nós: logo do motor', await nodes.js('getComputedStyle(document.querySelector(".comfyui-logo")).visibility'), '| trilho marca:', await js('document.querySelector(".rail-item[aria-current]").innerText'))
+  console.log('modo Nós: logo do motor', await nodes.js('getComputedStyle(document.querySelector(".comfyui-logo")).visibility'), '| trilho marca:', await js('document.querySelector(".top .tabs button[aria-pressed=true]").innerText'))
   await sleep(6000) // tempo para o fluxo inicial do Frames carregar
   console.log('modo Nós: nós no grafo', await nodes.js('window.app?.graph?._nodes?.length'), '| texto ComfyUI visível:', await nodes.js('[...document.querySelectorAll("body *")].filter(el => el.children.length === 0 && el.checkVisibility() && /comfyui/i.test(el.textContent)).map(el => el.textContent.trim().slice(0, 40)).join(" ; ") || "nenhum"'))
   await nodes.shot('07-nos')
