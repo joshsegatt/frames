@@ -6,7 +6,12 @@ import path from 'node:path'
 import test from 'node:test'
 import { checkModelFile, downloadModel } from '../src/engine/download.mjs'
 
-const DATA = Buffer.from(Array.from({ length: 50_000 }, (_, i) => i % 251))
+// Um .safetensors válido de ~50 KB: cabeçalho JSON + dados (o download confere o formato no fim).
+const PAYLOAD = Buffer.from(Array.from({ length: 50_000 }, (_, i) => i % 251))
+const HEADER = Buffer.from(JSON.stringify({ w: { dtype: 'U8', shape: [PAYLOAD.length], data_offsets: [0, PAYLOAD.length] } }))
+const LEN = Buffer.alloc(8)
+LEN.writeBigUInt64LE(BigInt(HEADER.length))
+const DATA = Buffer.concat([LEN, HEADER, PAYLOAD])
 
 /** Servidor local que entende Range, como o Hugging Face. */
 async function server() {
@@ -60,4 +65,28 @@ test('recusa host, pasta e nome fora do permitido', () => {
   assert.throws(() => checkModelFile({ ...ok, directory: '../../Windows' }), /Pasta/)
   assert.throws(() => checkModelFile({ ...ok, name: '../a.safetensors' }), /Nome/)
   assert.throws(() => checkModelFile({ ...ok, name: 'a.exe' }), /Nome/)
+})
+
+test('safetensors: aceita arquivo inteiro e recusa cortado ou com lixo', async () => {
+  const { checkSafetensors } = await import('../src/engine/download.mjs')
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'frames-st-'))
+  const make = (data, header = { w: { dtype: 'F32', shape: [2], data_offsets: [0, 8] } }) => {
+    const json = Buffer.from(JSON.stringify(header))
+    const len = Buffer.alloc(8)
+    len.writeBigUInt64LE(BigInt(json.length))
+    return Buffer.concat([len, json, data])
+  }
+  try {
+    const ok = path.join(dir, 'ok.safetensors')
+    writeFileSync(ok, make(Buffer.alloc(8)))
+    checkSafetensors(ok)
+    const cut = path.join(dir, 'cut.safetensors')
+    writeFileSync(cut, make(Buffer.alloc(4)))
+    assert.throws(() => checkSafetensors(cut), /corrompido/)
+    const junk = path.join(dir, 'junk.safetensors')
+    writeFileSync(junk, Buffer.from('<html>erro do servidor</html>'))
+    assert.throws(() => checkSafetensors(junk), /corrompido/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

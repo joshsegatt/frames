@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('api', {
   templates: call('frames:templates'),
   videoStatus: call('frames:video-status'),
   generateVideo: call('frames:generate-video'),
+  uploadImage: call('frames:upload-image'),
   templateJson: call('frames:template-json'),
   download: call('frames:download'),
   cancelDownload: call('frames:download-cancel'),

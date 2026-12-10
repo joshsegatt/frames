@@ -7,6 +7,7 @@ import produto from './assets/styles/produto.jpg'
 import realista from './assets/styles/realista.jpg'
 import retrato from './assets/styles/retrato.jpg'
 import { FlowEditor } from './flow/FlowEditor'
+import { Galaxy } from './Galaxy'
 import { Templates } from './Templates'
 import { VIDEO_SIZES } from '../engine/video.mjs'
 import type { BootInfo, Entry, Status, VideoStatus } from './frames'
@@ -383,7 +384,7 @@ export function App() {
       </ul>
     ) : (
       <div className="empty">
-        <img src={heroArt} alt="" />
+        <Galaxy />
         <p>{empty}</p>
       </div>
     )
@@ -392,10 +393,18 @@ export function App() {
     <div className="app" data-view={view} data-panel={showPanel || undefined}>
       <aside className="side">
         <div className="brand">
-          <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
-            <rect x="8.5" y="2.5" width="15" height="15" rx="4" stroke="currentColor" strokeOpacity=".35" strokeWidth="1.5" />
-            <rect x="5.5" y="5.5" width="15" height="15" rx="4" stroke="currentColor" strokeOpacity=".65" strokeWidth="1.5" />
-            <rect x="2.5" y="8.5" width="15" height="15" rx="4" fill="var(--bg)" stroke="var(--accent)" strokeWidth="1.5" />
+          {/* Marca oficial (brand/frames-mark.svg). */}
+          <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="frames-rim" x1="8" y1="22" x2="42" y2="56" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stopColor="#ffb47a" />
+                <stop offset="0.55" stopColor="#ff6a1a" />
+                <stop offset="1" stopColor="#e0480a" />
+              </linearGradient>
+            </defs>
+            <rect x="23" y="7" width="34" height="34" rx="8.5" stroke="#fff" strokeOpacity=".26" strokeWidth="3.5" />
+            <rect x="15.5" y="14.5" width="34" height="34" rx="8.5" fill="#0e0e11" stroke="#fff" strokeOpacity=".6" strokeWidth="3.5" />
+            <rect x="8" y="22" width="34" height="34" rx="8.5" fill="#0e0e11" stroke="url(#frames-rim)" strokeWidth="4.5" />
           </svg>
           Frames
         </div>
@@ -460,7 +469,7 @@ export function App() {
           </div>
         ) : !boot ? (
           <div className="notice art">
-            <img src={heroArt} alt="" />
+            <Galaxy />
             <h1>{phase === 'installing' ? 'Instalando o motor' : 'Ligando o motor'}</h1>
             <p>{phase === 'installing' ? 'Só na primeira vez. São alguns GB de download.' : 'Leva alguns segundos.'}</p>
             <p className="log">{log}</p>
@@ -476,7 +485,7 @@ export function App() {
           <Templates onOpen={openTemplate} />
         ) : isVideo && !videoStatus?.ready ? (
           <div className="notice art">
-            <img src={heroArt} alt="" />
+            <Galaxy />
             {!videoStatus ? (
               <h1>Verificando o modelo de vídeo</h1>
             ) : !videoStatus.available ? (
@@ -579,6 +588,7 @@ export function App() {
             <section className="stage" aria-live="polite">
               {busy ? (
                 <div className="running">
+                  {!preview && <Galaxy />}
                   {preview && <img className="preview" src={preview} alt="Prévia da geração" />}
                   <div className="running-info">
                     <p className="count">

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Ícone do app: a marca sobre uma placa preta com relevo (luz de cima, borda acesa). -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b2b31"/>
+      <stop offset="0.5" stop-color="#121215"/>
+      <stop offset="1" stop-color="#060607"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".32"/>
+      <stop offset="0.35" stop-color="#fff" stop-opacity=".06"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".02"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.38" cy="0.66" r="0.5">
+      <stop offset="0" stop-color="#ff6a1a" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#ff6a1a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="8" y1="22" x2="42" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffb47a"/>
+      <stop offset="0.55" stop-color="#ff6a1a"/>
+      <stop offset="1" stop-color="#e0480a"/>
+    </linearGradient>
+  </defs>
+  <rect x="40" y="40" width="944" height="944" rx="216" fill="url(#tile)"/>
+  <rect x="40" y="40" width="944" height="944" rx="216" fill="url(#glow)"/>
+  <rect x="42" y="42" width="940" height="940" rx="214" fill="none" stroke="url(#edge)" stroke-width="4"/>
+  <g transform="translate(176 176) scale(10.5)" fill="none">
+    <rect x="23" y="7" width="34" height="34" rx="8.5" stroke="#fff" stroke-opacity=".26" stroke-width="3.5"/>
+    <rect x="15.5" y="14.5" width="34" height="34" rx="8.5" fill="#0b0b0d" stroke="#fff" stroke-opacity=".6" stroke-width="3.5"/>
+    <rect x="8" y="22" width="34" height="34" rx="8.5" fill="#09090a" stroke="url(#rim)" stroke-width="4.5"/>
+  </g>
+</svg>

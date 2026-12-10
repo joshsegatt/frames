@@ -1,6 +1,6 @@
 // @ts-check
 // Baixa arquivos de modelo para a pasta do motor: só de hosts permitidos, retomando de onde parou.
-import { createWriteStream, existsSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -37,6 +37,34 @@ export function checkModelFile(file, hosts = ALLOWED_HOSTS) {
 }
 
 /**
+ * Confere se um .safetensors está inteiro: cabeçalho JSON válido e tamanho que bate com os dados que ele declara.
+ * Outros formatos passam (sem formato conhecido para conferir).
+ * @param {string} file
+ */
+export function checkSafetensors(file) {
+  if (!file.toLowerCase().replace(/\.part$/, '').endsWith('.safetensors')) return
+  const size = statSync(file).size
+  const fd = openSync(file, 'r')
+  try {
+    const head = Buffer.alloc(8)
+    if (readSync(fd, head, 0, 8, 0) < 8) throw new Error('vazio')
+    const len = Number(head.readBigUInt64LE(0))
+    if (len <= 1 || len > 100 * 2 ** 20 || 8 + len > size) throw new Error('cabeçalho')
+    const json = Buffer.alloc(len)
+    readSync(fd, json, 0, len, 8)
+    const meta = JSON.parse(json.toString('utf8'))
+    // O maior fim de dado declarado precisa caber no arquivo.
+    let end = 0
+    for (const [k, v] of Object.entries(meta)) if (k !== '__metadata__') end = Math.max(end, /** @type {any} */ (v).data_offsets?.[1] ?? 0)
+    if (8 + len + end > size) throw new Error('dados')
+  } catch {
+    throw new Error(`O arquivo ${path.basename(file)} chegou corrompido.`)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
  * Baixa um arquivo para <models>/<pasta>/<nome>. Grava em ".part" e só renomeia no fim; se o ".part" existir,
  * continua do ponto em que parou (Range). Pode rodar de novo: arquivo completo não é baixado outra vez.
  * @param {ModelFile} file @param {string} modelsDir
@@ -70,6 +98,12 @@ export async function downloadModel(file, modelsDir, { onProgress = () => {}, si
   })
   await pipeline(body, createWriteStream(part, { flags: resumed ? 'a' : 'w' }), { signal })
   if (total && statSync(part).size !== total) throw new Error(`Download incompleto de ${file.name}. Tente de novo para continuar.`)
+  try {
+    checkSafetensors(part)
+  } catch (err) {
+    rmSync(part, { force: true }) // corrompido: o próximo download começa do zero
+    throw err
+  }
   renameSync(part, dest)
   return dest
 }

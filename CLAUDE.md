@@ -12,6 +12,7 @@ App desktop (Electron) de geração de imagem e vídeo. Código aberto, GPL-3.0.
 - **Abrir e salvar fluxos** (`src/renderer/flow/import.mjs`): abre o formato do Frames (`.frames`), o `.json` do editor do ComfyUI (subgrafos viram nós normais; Reroute, PrimitiveNode, notas e nós desligados são resolvidos) e o pedido de API, inclusive dentro de uma imagem `.png`. Os testes usam modelos reais do motor em `test/fixtures/comfy`.
 - A ponte do preload é `window.api` (`window.frames` é propriedade nativa do navegador).
 - Marca: o usuário não deve ver o nome ComfyUI no app. Textos vindos do motor passam por `rebrand` (`graph.mjs`). A atribuição exigida pela GPL-3 fica em `NOTICE.md`.
+- Instalação do motor sem depender do PC: sem git baixa o zip da versão fixada; sem uv baixa o uv oficial para `<FRAMES_HOME>/tools` (`src/engine/install.mjs`).
 - Nunca editar arquivos dentro de `<FRAMES_HOME>/engine`: atualizar o motor é trocar a tag.
 
 ## Comandos
@@ -19,6 +20,8 @@ App desktop (Electron) de geração de imagem e vídeo. Código aberto, GPL-3.0.
 - `npm start`: abre o app.
 - `npm run engine:install`: instala o motor (pode rodar de novo; retoma do que faltou).
 - `npm test` e `npm run typecheck`: checks do projeto.
+- `npm run icons`: gera `build/icon.ico`, `build/icon.png` e a marca a partir de `brand/*.svg`.
+- `npm run dist`: gera o instalador do Windows em `release/` (NSIS, sem assinatura digital).
 - `npm run verify`: abre o app real, gera imagens e salva prints em `.verify/`. Mudança visual só está pronta com esses prints.
 
 ## Regras

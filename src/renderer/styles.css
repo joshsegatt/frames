@@ -457,15 +457,27 @@ h2 {
   position: relative;
   max-width: 30rem;
 }
-.notice.art > img {
+/* Galáxia 3D: fundo das telas de espera, com o centro escurecido para o texto ler bem. */
+.galaxy {
   position: absolute;
   inset: 0;
-  max-width: none;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  opacity: 0.35;
-  mask-image: radial-gradient(ellipse at 50% 50%, #000 10%, transparent 70%);
+  max-width: none;
+  border-radius: inherit;
+}
+.notice.art::before,
+.empty::before,
+.running:has(.galaxy)::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background: radial-gradient(ellipse 42% 34% at 50% 50%, rgb(0 0 0 / 0.55), transparent 100%);
+  pointer-events: none;
+}
+.notice.art > :not(.galaxy) {
+  z-index: 2;
 }
 .notice h1 {
   font-size: 30px;
@@ -516,6 +528,7 @@ h2 {
 }
 .running-info {
   position: relative;
+  z-index: 2;
   display: grid;
   justify-items: center;
   gap: 2px;
@@ -890,17 +903,9 @@ h2 {
   background: var(--slab);
   box-shadow: var(--slab-shadow);
 }
-.empty img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: 0.3;
-  mask-image: radial-gradient(ellipse at 50% 50%, #000 10%, transparent 75%);
-}
 .empty p {
   position: relative;
+  z-index: 2;
   max-width: 34ch;
   color: var(--text-2);
   text-align: center;

@@ -33,6 +33,7 @@ import {
   type NodeDef,
 } from './graph.mjs'
 import { importFlow, readFlowFile, toFramesFile, type Imported } from './import.mjs'
+import { Galaxy } from '../Galaxy'
 import './flow.css'
 
 type Status = 'running' | 'done' | 'error'
@@ -157,12 +158,51 @@ function RawField({ value, onSet, ...rest }: { value: unknown; onSet: (v: unknow
   )
 }
 
+/** Campo de imagem: lista do que está na pasta de entrada, miniatura e botão para escolher uma imagem do computador. */
+function ImageField({ value, options, onSet, busy }: { value: string; options: string[]; onSet: (v: string) => void; busy: boolean }) {
+  const [broken, setBroken] = useState(false)
+  const [err, setErr] = useState('')
+  useEffect(() => setBroken(false), [value])
+  const pick = async (file: File | undefined) => {
+    if (!file) return
+    try {
+      onSet(await window.api.uploadImage(new Uint8Array(await file.arrayBuffer())))
+      setErr('')
+    } catch (e) {
+      setErr(message(e))
+    }
+  }
+  return (
+    <div className="fnode-image">
+      {value && !broken ? (
+        <img src={`frames://input/${encodeURIComponent(value)}`} alt="Imagem de entrada" onError={() => setBroken(true)} />
+      ) : (
+        <p className="fnode-image-missing">{value ? `"${value}" não está no computador. Escolha uma imagem sua.` : 'Escolha uma imagem.'}</p>
+      )}
+      <div className="fnode-image-row">
+        <select className="nodrag nowheel" disabled={busy} value={value} onChange={e => onSet(e.target.value)} aria-label="Imagem">
+          {!options.includes(value) && <option value={value}>{value || 'Nenhuma'}</option>}
+          {options.map(o => (
+            <option key={o} value={o}>{o}</option>
+          ))}
+        </select>
+        <label className="btn small file nodrag">
+          Escolher
+          <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy} onChange={e => pick(e.target.files?.[0])} />
+        </label>
+      </div>
+      {err && <small className="fnode-image-error">{err}</small>}
+    </div>
+  )
+}
+
 function Widget({ id, input, value }: { id: string; input: InputDef; value: unknown }) {
   const { setValue, busy } = useContext(Ctx)
   const w = input.widget!
   const set = (v: unknown) => setValue(id, input.name, v)
   const common = { className: 'nodrag nowheel', disabled: busy, 'aria-label': label(input.name) }
   const v = value ?? w.default
+  if (w.kind === 'combo' && w.upload === 'image') return <ImageField value={String(v ?? '')} options={w.options ?? []} onSet={set} busy={busy} />
   if (w.kind === 'combo') {
     const options = w.options ?? []
     return (
@@ -244,7 +284,7 @@ function FramesNode({ id, data, selected }: NodeProps<FNode>) {
           {widgets.map(i => {
             const type = inputType(i)
             return (
-              <label key={i.name} className="fnode-field" data-kind={i.widget!.kind}>
+              <label key={i.name} className="fnode-field" data-kind={i.widget!.upload ?? i.widget!.kind}>
                 {/* Todo campo também aceita ligação (menos os especiais sem ponto), como no ComfyUI. */}
                 {type && <Handle type="target" position={Position.Left} id={`i:${i.name}`} style={{ '--c': color(type) } as CSSProperties} />}
                 <span>{label(i.name)}</span>
@@ -660,7 +700,13 @@ export function FlowEditor({ models, onSaved, incoming, onIncomingDone }: Omit<E
       .catch(err => setError(message(err)))
   }, [])
   if (error) return <p className="flow-loading">Não consegui ler os nós do motor: {error}</p>
-  if (!catalog) return <p className="flow-loading">Lendo os nós do motor…</p>
+  if (!catalog)
+    return (
+      <div className="flow-loading">
+        <Galaxy />
+        <p>Lendo os nós do motor…</p>
+      </div>
+    )
   return (
     <ReactFlowProvider>
       <Editor catalog={catalog} models={models} onSaved={onSaved} incoming={incoming} onIncomingDone={onIncomingDone} />

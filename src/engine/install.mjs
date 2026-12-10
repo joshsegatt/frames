@@ -2,13 +2,20 @@
 // Instala o motor (ComfyUI, GPL-3) intacto numa pasta de dados do Frames.
 // Roda pelo app (import) ou pelo terminal: `npm run engine:install`.
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { pathToFileURL } from 'node:url'
 
 export const ENGINE_TAG = 'v0.48.0'
 const ENGINE_REPO = 'https://github.com/Comfy-Org/ComfyUI.git'
+// Sem git no PC: o mesmo código, como zip da versão fixada.
+const ENGINE_ZIP = `https://github.com/Comfy-Org/ComfyUI/archive/refs/tags/${ENGINE_TAG}.zip`
+// Sem uv no PC: o uv oficial, versão fixada (instala o Python e as bibliotecas do motor).
+export const UV_VERSION = '0.11.7'
+const UV_ZIP = `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-pc-windows-msvc.zip`
 
 // Tabela do docs/installation.md do ComfyUI (ROCm 10 no Windows).
 /** @type {[RegExp, string][]} */
@@ -101,9 +108,66 @@ function run(cmd, args, { log, env }) {
   })
 }
 
+/** O comando existe no PC? @param {string} cmd */
+const has = cmd =>
+  new Promise(resolve => {
+    const child = spawn(cmd, ['--version'], { windowsHide: true, stdio: 'ignore' })
+    child.on('error', () => resolve(false))
+    child.on('close', code => resolve(code === 0))
+  })
+
+// O tar do Windows (bsdtar) abre zip; o do Git, que às vezes vem antes no PATH, não.
+const tar = () => (process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar')
+
+/** @param {string} url @param {string} file @param {(line: string) => void} log */
+async function fetchTo(url, file, log) {
+  log(`Baixando ${url}`)
+  const res = await fetch(url, { redirect: 'follow' })
+  if (!res.ok || !res.body) throw new Error(`Não consegui baixar ${url} (${res.status}).`)
+  await pipeline(Readable.fromWeb(/** @type {any} */ (res.body)), createWriteStream(file))
+}
+
+/**
+ * Caminho do uv: o do PC, ou o que o Frames baixa para <home>/tools.
+ * @param {string} home @param {(line: string) => void} log @param {{ preferDownload?: boolean }} [opts]
+ */
+export async function ensureUv(home, log, { preferDownload = false } = {}) {
+  if (!preferDownload && (await has('uv'))) return 'uv'
+  const dir = path.join(home, 'tools')
+  const exe = path.join(dir, process.platform === 'win32' ? 'uv.exe' : 'uv')
+  if (existsSync(exe)) return exe
+  mkdirSync(dir, { recursive: true })
+  const zip = path.join(dir, 'uv.zip')
+  await fetchTo(UV_ZIP, zip, log)
+  await run(tar(), ['-xf', zip, '-C', dir], { log })
+  rmSync(zip, { force: true })
+  if (!existsSync(exe)) throw new Error('O pacote do uv não trouxe o uv.exe.')
+  return exe
+}
+
+/**
+ * Código do motor em <engine>: git clone, ou o zip da mesma versão quando não há git.
+ * @param {string} home @param {string} engine @param {(line: string) => void} log @param {{ preferDownload?: boolean }} [opts]
+ */
+export async function fetchEngine(home, engine, log, { preferDownload = false } = {}) {
+  if (!preferDownload && (await has('git'))) return run('git', ['clone', '--depth', '1', '--branch', ENGINE_TAG, ENGINE_REPO, engine], { log })
+  const zip = path.join(home, 'engine.zip')
+  const tmp = path.join(home, 'engine.tmp')
+  rmSync(tmp, { recursive: true, force: true })
+  mkdirSync(tmp, { recursive: true })
+  await fetchTo(ENGINE_ZIP, zip, log)
+  await run(tar(), ['-xf', zip, '-C', tmp], { log })
+  // O zip traz uma pasta só (ComfyUI-<versão>); ela vira a pasta do motor.
+  const [inner] = (await import('node:fs')).readdirSync(tmp)
+  if (!inner || !existsSync(path.join(tmp, inner, 'main.py'))) throw new Error('O pacote do motor veio incompleto.')
+  renameSync(path.join(tmp, inner), engine)
+  rmSync(tmp, { recursive: true, force: true })
+  rmSync(zip, { force: true })
+}
+
 /**
  * Instala o motor. Pode rodar de novo: retoma do passo que faltou.
- * shortcut: exige `git` e `uv` instalados no PC; embutir os dois quando houver instalador para outros usuários.
+ * Não exige nada instalado além do Windows: sem git, baixa o zip do motor; sem uv, baixa o uv.
  * @param {{ home?: string, log?: (line: string) => void }} [opts]
  */
 export async function install({ home = framesHome(), log = console.log } = {}) {
@@ -115,13 +179,14 @@ export async function install({ home = framesHome(), log = console.log } = {}) {
 
   if (!existsSync(path.join(engine, 'main.py'))) {
     if (existsSync(engine)) throw new Error(`A pasta ${engine} existe mas está incompleta. Apague-a e tente de novo.`)
-    await run('git', ['clone', '--depth', '1', '--branch', ENGINE_TAG, ENGINE_REPO, engine], { log, env })
+    await fetchEngine(home, engine, log)
   }
-  await run('uv', ['venv', '--python', '3.13', '--allow-existing', path.join(engine, '.venv')], { log, env })
+  const uv = await ensureUv(home, log)
+  await run(uv, ['venv', '--python', '3.13', '--allow-existing', path.join(engine, '.venv')], { log, env })
   const gpus = gpuNames()
   log(`Placa de vídeo: ${gpus.join(', ') || 'não detectada'}`)
-  await run('uv', ['pip', 'install', '--python', python, ...torchArgs(gpus)], { log, env })
-  await run('uv', ['pip', 'install', '--python', python, '-r', path.join(engine, 'requirements.txt')], { log, env })
+  await run(uv, ['pip', 'install', '--python', python, ...torchArgs(gpus)], { log, env })
+  await run(uv, ['pip', 'install', '--python', python, '-r', path.join(engine, 'requirements.txt')], { log, env })
   writeFileSync(marker, ENGINE_TAG)
   log(`Motor ${ENGINE_TAG} instalado em ${home}`)
 }

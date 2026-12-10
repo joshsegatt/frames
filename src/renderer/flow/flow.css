@@ -13,8 +13,16 @@
   background: transparent;
 }
 .flow-loading {
-  margin: auto;
+  position: relative;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-l);
+  overflow: hidden;
   color: var(--text-2);
+}
+.flow-loading p {
+  position: relative;
 }
 
 /* Nó */
@@ -443,6 +451,7 @@
   color: var(--text-3);
   font-style: normal;
 }
+.fnode-field[data-kind='image'],
 .fnode-field[data-kind='raw'] {
   grid-template-columns: 1fr;
 }
@@ -455,4 +464,41 @@
   border-radius: 8px;
   background: var(--well);
   box-shadow: var(--well-shadow);
+}
+
+/* Campo de imagem */
+
+.fnode-image {
+  display: grid;
+  gap: 8px;
+}
+.fnode-image img {
+  width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: var(--well);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.fnode-image-missing {
+  padding: 14px 10px;
+  border-radius: 8px;
+  background: var(--well);
+  box-shadow: var(--well-shadow);
+  color: var(--text-3);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.fnode-image-row {
+  display: flex;
+  gap: 6px;
+}
+.fnode-image-row select {
+  flex: 1;
+}
+.fnode-image-row .btn {
+  flex: none;
+}
+.fnode-image-error {
+  color: var(--danger);
 }

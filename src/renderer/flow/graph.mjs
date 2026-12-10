@@ -4,7 +4,7 @@
 
 /**
  * @typedef {{ kind: 'int' | 'float' | 'text' | 'bool' | 'combo' | 'color' | 'raw', accepts: string, default: unknown, min?: number, max?: number, step?: number,
- *   multiline?: boolean, options?: string[], control?: boolean, socketless?: boolean }} Widget
+ *   multiline?: boolean, options?: string[], control?: boolean, socketless?: boolean, upload?: 'image' }} Widget
  * @typedef {{ type: string, names: string[], min: number }} Grow
  * @typedef {{ name: string, optional: boolean, link?: string, widget?: Widget, dynamic?: Record<string, InputDef[]>, grow?: Grow }} InputDef
  * @typedef {{ name: string, type: string }} OutputDef
@@ -29,10 +29,12 @@ const typeOf = (/** @type {any} */ spec) => (Array.isArray(spec?.[0]) ? 'COMBO' 
 function parseInput(name, optional, spec) {
   const [type, opts = {}] = Array.isArray(spec) ? spec : [spec]
   const base = { name, optional }
-  if (Array.isArray(type)) return { ...base, widget: { kind: 'combo', accepts: 'COMBO', options: type.map(String), default: opts.default ?? type[0] ?? '' } }
+  // image_upload: lista de arquivos da pasta de entrada do motor, com botão para enviar uma imagem nova.
+  const upload = opts.image_upload ? { upload: /** @type {const} */ ('image') } : {}
+  if (Array.isArray(type)) return { ...base, widget: { kind: 'combo', accepts: 'COMBO', options: type.map(String), default: opts.default ?? type[0] ?? '', ...upload } }
   if (type === 'COMBO') {
     const options = (opts.options ?? []).map(String)
-    return { ...base, widget: { kind: 'combo', accepts: 'COMBO', options, default: opts.default ?? options[0] ?? '' } }
+    return { ...base, widget: { kind: 'combo', accepts: 'COMBO', options, default: opts.default ?? options[0] ?? '', ...upload } }
   }
   if (type === 'COMFY_DYNAMICCOMBO_V3') {
     // Combo cuja opção escolhida revela campos próprios.

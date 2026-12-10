@@ -76,6 +76,7 @@ export interface Template {
   size: number
   thumb: string | null
   models: { name: string; directory: string; installed: boolean }[]
+  inputs: string[]
 }
 
 export type DownloadEvent =
@@ -100,6 +101,7 @@ declare global {
       templates(): Promise<Template[]>
       videoStatus(): Promise<VideoStatus>
       generateVideo(params: VideoParams): Promise<Entry>
+      uploadImage(bytes: Uint8Array): Promise<string>
       templateJson(name: string): Promise<unknown>
       download(name: string): Promise<void>
       cancelDownload(name: string): Promise<void>

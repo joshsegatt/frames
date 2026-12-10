@@ -1,6 +1,6 @@
 // @ts-check
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, protocol, shell } from 'electron'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statfsSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statfsSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { checkpoints, options, runGraph, txt2img } from './engine/client.mjs'
@@ -25,6 +25,7 @@ const templatesDir = path.join(sitePackages, 'comfyui_workflow_templates_json', 
 const outputDir = path.join(data, 'output')
 const historyFile = path.join(data, 'frames-history.json')
 const outputFile = (/** @type {unknown} */ name) => path.join(outputDir, path.basename(String(name)))
+const inputDir = path.join(data, 'input')
 
 /** @typedef {{ file: string, prompt: string, seed: number, steps: number, cfg: number, width: number, height: number, model: string, seconds: number, at: number, fav?: boolean, kind?: 'video', duration?: number }} Entry */
 
@@ -268,7 +269,7 @@ ipcMain.handle('frames:flow-save', async (_e, name, content) => {
 // Fluxos prontos: os modelos de fluxo que vêm com o motor, só os que rodam no PC (sem nó de serviço pago).
 
 /** @typedef {{ name: string, url: string, directory: string }} ModelFile */
-/** @typedef {{ name: string, title: string, description: string, category: string, tags: string[], size: number, thumb: string | null, models: ModelFile[] }} Template */
+/** @typedef {{ name: string, title: string, description: string, category: string, tags: string[], size: number, thumb: string | null, models: ModelFile[], inputs: string[] }} Template */
 
 const rebrand = (/** @type {unknown} */ s) => String(s ?? '').replace(/ComfyUI/g, 'Frames')
 
@@ -325,6 +326,8 @@ const loadTemplates = () =>
           size: Number(t.size) || 0,
           thumb,
           models: templateModels(wf),
+          // Imagens de exemplo que o fluxo carrega (nós de carregar imagem).
+          inputs: (t.io?.inputs ?? []).map((/** @type {any} */ i) => String(i.file)).filter(Boolean),
         })
       }
     }
@@ -349,12 +352,24 @@ ipcMain.handle('frames:templates', async () => {
   await boot()
   const list = await loadTemplates()
   const have = await installed(list.flatMap(t => t.models.map(m => m.directory)))
-  return list.map(t => ({ ...t, models: t.models.map(m => ({ name: m.name, directory: m.directory, installed: !!have.get(m.directory)?.has(m.name) })) }))
+  return list.map(t => ({
+    ...t,
+    models: t.models.map(m => ({ name: m.name, directory: m.directory, installed: !!have.get(m.directory)?.has(m.name) })),
+    // Imagem de exemplo que não veio com o motor: o usuário escolhe a dele no editor.
+    inputs: t.inputs.filter(f => !thumbFiles().has(f) && !existsSync(path.join(inputDir, path.basename(f)))),
+  }))
 })
 
 ipcMain.handle('frames:template-json', async (_e, name) => {
   const t = (await loadTemplates()).find(x => x.name === name)
   if (!t) throw new Error('Fluxo pronto não encontrado.')
+  // Copia para a pasta de entrada as imagens de exemplo que vieram com o motor.
+  mkdirSync(inputDir, { recursive: true })
+  for (const f of t.inputs) {
+    const from = thumbFiles().get(path.basename(f))
+    const to = path.join(inputDir, path.basename(f))
+    if (from && !existsSync(to)) copyFileSync(from, to)
+  }
   return JSON.parse(readFileSync(path.join(templatesDir, `${t.name}.json`), 'utf8'))
 })
 
@@ -407,19 +422,24 @@ ipcMain.handle('frames:video-status', async () => {
   return { available: true, ready: !missing.length, missing, size: t.size, template: t.name }
 })
 
-/** Envia a imagem inicial ao motor (pasta de entrada dele) e devolve o nome que o motor deu. @param {Uint8Array} bytes */
-async function uploadStartImage(bytes) {
+/** Envia uma imagem à pasta de entrada do motor e devolve o nome que o motor deu. @param {Uint8Array} bytes @param {string} [prefix] */
+async function uploadImage(bytes, prefix = 'frames_inicio') {
   if (!engine) throw new Error('O motor não está ligado.')
   if (!(bytes instanceof Uint8Array) || bytes.length > 25 * 2 ** 20) throw new Error('Imagem inválida ou grande demais (até 25 MB).')
   const ext = bytes[0] === 0x89 && bytes[1] === 0x50 ? 'png' : bytes[0] === 0xff && bytes[1] === 0xd8 ? 'jpg' : bytes[8] === 0x57 && bytes[9] === 0x45 ? 'webp' : null
   if (!ext) throw new Error('Use uma imagem PNG, JPG ou WEBP.')
   const form = new FormData()
-  form.append('image', new Blob([Buffer.from(bytes)]), `frames_inicio_${Date.now()}.${ext}`)
+  form.append('image', new Blob([Buffer.from(bytes)]), `${prefix}_${Date.now()}.${ext}`)
   form.append('overwrite', 'true')
   const res = await fetch(`${engine.url}/upload/image`, { method: 'POST', body: form })
   if (!res.ok) throw new Error('O motor recusou a imagem inicial.')
   return String((await res.json()).name)
 }
+
+ipcMain.handle('frames:upload-image', async (_e, bytes) => {
+  await boot()
+  return uploadImage(bytes, 'frames_imagem')
+})
 
 ipcMain.handle('frames:generate-video', async (_e, input) => {
   await boot()
@@ -431,7 +451,7 @@ ipcMain.handle('frames:generate-video', async (_e, input) => {
   const prompt = String(input?.prompt ?? '').trim().slice(0, 5000)
   if (!prompt) throw new Error('Escreva o que você quer ver no vídeo.')
   const seed = Number.isSafeInteger(input?.seed) && input.seed >= 0 ? input.seed : Math.floor(Math.random() * 2 ** 32)
-  const image = input?.image ? await uploadStartImage(input.image) : null
+  const image = input?.image ? await uploadImage(input.image) : null
   const template = JSON.parse(readFileSync(path.join(templatesDir, `${t.name}.json`), 'utf8'))
   const known = await (catalog ??= fetch(`${engine.url}/object_info`).then(r => r.json()))
   const built = videoPrompt(template, known, {
@@ -496,8 +516,8 @@ app.whenReady().then(async () => {
   protocol.handle('frames', request => {
     const url = new URL(request.url)
     const name = path.basename(decodeURIComponent(url.pathname))
-    // frames://template/<arquivo>: miniatura de fluxo pronto; frames://output/<arquivo>: imagem gerada.
-    const file = url.hostname === 'template' ? thumbFiles().get(name) : outputFile(name)
+    // frames://template/<arquivo>: miniatura de fluxo pronto; frames://input/<arquivo>: imagem de entrada; frames://output/<arquivo>: gerada.
+    const file = url.hostname === 'template' ? thumbFiles().get(name) : url.hostname === 'input' ? path.join(inputDir, name) : outputFile(name)
     if (!file || !existsSync(file)) return new Response('', { status: 404 })
     return net.fetch(pathToFileURL(file).href)
   })
@@ -509,6 +529,8 @@ app.whenReady().then(async () => {
     minHeight: 700,
     backgroundColor: BG,
     title: 'Frames',
+    // No app instalado o ícone vem do executável; rodando do código, do arquivo gerado em build/.
+    ...(existsSync(path.join(dir, '..', 'build', 'icon.ico')) ? { icon: path.join(dir, '..', 'build', 'icon.ico') } : {}),
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: BG, symbolColor: '#9b9ba1', height: TOP },
     webPreferences: { preload: path.join(dir, 'preload.cjs') },

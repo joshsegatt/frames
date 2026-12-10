@@ -100,6 +100,10 @@ export function Templates({ onOpen }: { onOpen: (name: string, title: string) =>
                     </span>
                     <i style={{ width: `${pct}%` }} />
                   </div>
+                ) : missing.length === 0 && t.inputs.length > 0 ? (
+                  <span className="tpl-status ok" title={`Falta: ${t.inputs.join(', ')}`}>
+                    Pronto · use uma imagem sua
+                  </span>
                 ) : missing.length === 0 ? (
                   <span className="tpl-status ok">Pronto para usar</span>
                 ) : (
