@@ -5,7 +5,7 @@ import test from 'node:test'
 import { runGraph } from '../src/engine/client.mjs'
 
 // Motor simulado: HTTP (/prompt, /history, /view) e WebSocket mínimo (só texto, do servidor para o cliente).
-function fakeEngine({ onPrompt, history }) {
+function fakeEngine({ onPrompt, history, capture = () => {} }) {
   const sockets = new Set()
   const sendAll = obj => {
     const data = Buffer.from(JSON.stringify(obj))
@@ -15,6 +15,9 @@ function fakeEngine({ onPrompt, history }) {
   const srv = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x')
     if (req.method === 'POST' && url.pathname === '/prompt') {
+      let raw = ''
+      for await (const chunk of req) raw += chunk
+      capture(JSON.parse(raw))
       const id = await onPrompt({ sendAll, sockets })
       if (typeof id === 'object') return res.writeHead(id.status).end(id.body) // resposta crua (erro interno)
       res.writeHead(200, { 'content-type': 'application/json' })
@@ -84,6 +87,21 @@ test('conexão caiu no meio: confere no histórico do motor e entrega o resultad
   try {
     const out = await within(runGraph(eng.url, {}), 5000)
     assert.equal(out[0].filename, 'a.png')
+  } finally {
+    for (const s of eng.sockets) s.destroy()
+    eng.srv.closeAllConnections()
+    eng.srv.close()
+  }
+})
+
+test('cancelar um trabalho que ainda espera na fila encerra a espera (o motor não avisa nada)', async () => {
+  let body
+  const eng = await fakeEngine({ onPrompt: async ({ req }) => 'p5', history: () => ({}), capture: b => (body = b) })
+  try {
+    const ctrl = new AbortController()
+    const running = runGraph(eng.url, { 9: {} }, undefined, undefined, undefined, () => setTimeout(() => ctrl.abort(), 50), { targets: ['9'], signal: ctrl.signal })
+    await assert.rejects(within(running, 3000), /Geração cancelada/)
+    assert.deepEqual(body.partial_execution_targets, ['9'], 'só os nós pedidos rodam')
   } finally {
     for (const s of eng.sockets) s.destroy()
     eng.srv.closeAllConnections()

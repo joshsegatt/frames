@@ -21,7 +21,9 @@ contextBridge.exposeInMainWorld('api', {
   generate: call('frames:generate'),
   cancel: call('frames:cancel'),
   catalog: call('frames:catalog'),
-  runFlow: call('frames:run-flow'),
+  runFlow: (/** @type {unknown} */ prompt, /** @type {unknown} */ opts) => ipcRenderer.invoke('frames:run-flow', prompt, opts),
+  cancelRun: call('frames:cancel-run'),
+  onFlow: on('frames:flow'),
   openFlow: call('frames:flow-open'),
   templates: call('frames:templates'),
   videoStatus: call('frames:video-status'),
@@ -42,6 +44,5 @@ contextBridge.exposeInMainWorld('api', {
   onLog: on('frames:log'),
   onProgress: on('frames:progress'),
   onPreview: on('frames:preview'),
-  onNode: on('frames:node'),
   onDownload: on('frames:download'),
 })

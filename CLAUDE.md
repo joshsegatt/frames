@@ -25,6 +25,7 @@ App desktop (Electron) de geração de imagem e vídeo. Código aberto, GPL-3.0.
 - `npm run icons`: gera `build/icon.ico`, `build/icon.png` e a marca a partir de `brand/*.svg`.
 - `npm run dist`: gera o instalador do Windows em `release/` (NSIS, sem assinatura digital).
 - `npm run verify`: abre o app real, gera imagens e salva prints em `.verify/`. Mudança visual só está pronta com esses prints.
+- `npm run bench`: mede a leveza do editor de nós com um fluxo de 315 nós (abrir, arrastar, zoom, digitar e arrastar enquanto gera). Rodar antes e depois de mexer no editor; travada ou lentidão é bug.
 
 ## Regras
 

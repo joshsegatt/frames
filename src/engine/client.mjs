@@ -132,9 +132,12 @@ async function reconcile(url, id) {
  * @param {(preview: { mime: string, bytes: Buffer }) => void} [onPreview]
  * @param {(node: string | null) => void} [onNode] nó que o motor está executando agora (null ao terminar)
  * @param {(id: string) => void} [onQueued] id do trabalho no motor, assim que ele aceita (para cancelar só este)
+ * @param {{ targets?: string[], onMessage?: (type: string, data: any) => void, signal?: AbortSignal }} [opts]
+ *   targets: só estes nós de saída (e o que eles precisam) rodam; onMessage: toda mensagem do motor sobre este trabalho;
+ *   signal: cancelado pela interface (um trabalho tirado da fila do motor não manda aviso nenhum, então a espera acaba aqui)
  * @returns {Promise<{ node: string, filename: string, type: string, subfolder: string, bytes: Buffer }[]>}
  */
-export async function runGraph(url, graph, onProgress = () => {}, onPreview = () => {}, onNode = () => {}, onQueued = () => {}) {
+export async function runGraph(url, graph, onProgress = () => {}, onPreview = () => {}, onNode = () => {}, onQueued = () => {}, opts = {}) {
   const clientId = crypto.randomUUID()
   const ws = new WebSocket(`${url.replace('http', 'ws')}/ws?clientId=${clientId}`)
   ws.binaryType = 'arraybuffer'
@@ -146,10 +149,13 @@ export async function runGraph(url, graph, onProgress = () => {}, onPreview = ()
   let settle = () => {}
   /** @type {Promise<Outcome>} */
   const finished = new Promise(r => (settle = r)) // só o primeiro desfecho vale
+  const onAbort = () => settle({ ok: false, err: new Error('Geração cancelada.') })
+  opts.signal?.addEventListener('abort', onAbort)
 
   /** @param {string} type @param {any} data */
   const handle = (type, data) => {
     if (data?.prompt_id !== id) return
+    opts.onMessage?.(type, data)
     if (type === 'progress') onProgress(data.value, data.max)
     else if (type === 'executing') onNode(data.node ?? null)
     else if (type === 'execution_success') settle({ ok: true })
@@ -177,7 +183,7 @@ export async function runGraph(url, graph, onProgress = () => {}, onPreview = ()
     const res = await fetch(`${url}/prompt`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt: graph, client_id: clientId }),
+      body: JSON.stringify({ prompt: graph, client_id: clientId, ...(opts.targets?.length ? { partial_execution_targets: opts.targets } : {}) }),
     })
     const text = await res.text()
     /** @type {any} */
@@ -214,6 +220,7 @@ export async function runGraph(url, graph, onProgress = () => {}, onPreview = ()
       }),
     )
   } finally {
+    opts.signal?.removeEventListener('abort', onAbort)
     ws.onclose = null
     ws.onmessage = null
     ws.close()

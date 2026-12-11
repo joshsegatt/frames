@@ -76,6 +76,15 @@ export type FlowRun =
   | { ok: true; results: { node: string; src: string }[]; saved: Entry[]; seconds: number }
   | { ok: false; message: string; nodeErrors: Record<string, string> }
 
+/** Andamento de uma execução da fila do editor. */
+export type FlowEvent = { run: string } & (
+  | { type: 'queued' | 'start' }
+  | { type: 'node'; node: string | null }
+  | { type: 'cached'; nodes: string[] }
+  | { type: 'time'; node: string; ms: number }
+  | { type: 'progress'; done: number; total: number }
+)
+
 export interface VideoStatus {
   available: boolean
   ready: boolean
@@ -128,7 +137,9 @@ declare global {
       favorite(file: string, fav: boolean): Promise<Entry[]>
       cancel(origin: 'create' | 'flow'): Promise<void>
       catalog(): Promise<Record<string, unknown>>
-      runFlow(prompt: Record<string, unknown>): Promise<FlowRun>
+      runFlow(prompt: Record<string, unknown>, opts: { run: string; targets?: string[] }): Promise<FlowRun>
+      cancelRun(run: string): Promise<void>
+      onFlow(cb: (ev: FlowEvent) => void): Unsubscribe
       openFlow(): Promise<{ name: string; bytes: Uint8Array } | null>
       templates(): Promise<Template[]>
       videoStatus(): Promise<VideoStatus>
@@ -146,7 +157,6 @@ declare global {
       onLog(cb: (line: string) => void): Unsubscribe
       onProgress(cb: (p: { done: number; total: number }) => void): Unsubscribe
       onPreview(cb: (dataUrl: string) => void): Unsubscribe
-      onNode(cb: (node: string | null) => void): Unsubscribe
       onDownload(cb: (d: DownloadEvent) => void): Unsubscribe
     }
   }

@@ -1,66 +1,18 @@
 // Prova de tela: abre o app de verdade, gera imagens e salva prints em .verify/.
 // Uso: npm run verify   (dirige o Electron pelo protocolo de depuração do Chrome, sem dependência extra)
-import { spawn } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import electron from 'electron'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { enginePaths, framesHome } from '../src/engine/install.mjs'
+import { launch, sleep } from './cdp.mjs'
 
-const PORT = 9333
 const PROMPTS = ['portrait of a red fox in the snow, soft morning light, wildlife photo', 'a small wooden cabin by a mountain lake at dawn, mist, landscape photo']
-const sleep = ms => new Promise(r => setTimeout(r, ms))
-const targets = async () => (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
-
-/** Abre uma sessão de depuração numa página do app. */
-async function connect(target) {
-  const ws = new WebSocket(target.webSocketDebuggerUrl)
-  await new Promise((ok, fail) => Object.assign(ws, { onopen: ok, onerror: fail }))
-  let nextId = 0
-  const pending = new Map()
-  ws.onmessage = ev => {
-    const msg = JSON.parse(ev.data)
-    pending.get(msg.id)?.(msg)
-    pending.delete(msg.id)
-  }
-  const cdp = (method, params = {}) =>
-    new Promise((ok, fail) => {
-      const id = ++nextId
-      pending.set(id, msg => (msg.error ? fail(new Error(msg.error.message)) : ok(msg.result)))
-      ws.send(JSON.stringify({ id, method, params }))
-    })
-  const js = async expression => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value
-  const shot = async name => {
-    const { data } = await cdp('Page.captureScreenshot', { format: 'png' })
-    writeFileSync(`.verify/${name}.png`, Buffer.from(data, 'base64'))
-    console.log(`print: .verify/${name}.png`)
-  }
-  const waitFor = async (what, expression, seconds) => {
-    for (let i = 0; i < seconds * 4; i++) {
-      if (await js(expression)) return
-      await sleep(250)
-    }
-    throw new Error(`Não aconteceu em ${seconds}s: ${what}`)
-  }
-  return { cdp, js, shot, waitFor }
-}
 
 mkdirSync('.verify', { recursive: true })
-// O Windows marca a janela como escondida quando a tela apaga ou fica atrás de outra; aí o Chromium pausa
-// medições e animações e o editor não desenha as ligações. O teste não pode depender de alguém olhando a tela.
-const FLAGS = ['--disable-features=CalculateNativeWinOcclusion', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']
-const app = spawn(/** @type {any} */ (electron), [`--remote-debugging-port=${PORT}`, ...FLAGS, '.'], { stdio: 'ignore' })
+let app
 
 try {
-  let main
-  for (let i = 0; i < 60 && !main; i++) {
-    await sleep(500)
-    try {
-      main = (await targets()).find(t => t.type === 'page' && t.url.endsWith('index.html'))
-    } catch { /* ainda abrindo */ }
-  }
-  if (!main) throw new Error('A janela do Frames não abriu.')
-  const { cdp, js, shot, waitFor } = await connect(main)
+  app = await launch()
+  const { cdp, js, shot, waitFor } = app
 
   const generate = async prompt => {
     const before = await js('document.querySelector(".result img")?.src ?? ""')
@@ -333,7 +285,8 @@ try {
   await js('document.querySelector(".palette li button").click()')
   await waitFor('nó novo no canvas', `document.querySelectorAll(".react-flow__node").length === ${nodesBefore + 1}`, 5)
   console.log('busca: nó adicionado ->', await js('document.querySelector(".react-flow__node.selected header")?.innerText'))
-  await js('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }))')
+  // Delete apertado e solto, como no teclado (só o "apertar" deixaria a tecla presa para o editor).
+  for (const type of ['rawKeyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 })
   await sleep(300)
 
   // Executar: progresso no nó em andamento e a imagem aparece dentro do nó Salvar imagem.
@@ -342,9 +295,141 @@ try {
   await sleep(4000)
   await shot('14-fluxo-executando')
   await waitFor('imagem no nó de saída', '!!document.querySelector(".fnode[data-output] .fnode-images img")', 300)
+  const lastRun = () => js('[...document.querySelectorAll(".flow-queue li")].pop()?.innerText.replace(/\\n/g, " · ") ?? ""')
+  await waitFor('execução terminada na fila', '[...document.querySelectorAll(".flow-queue li")].pop()?.dataset.state === "done"', 60)
   await sleep(1200)
-  console.log('fluxo executado:', await js('document.querySelector(".flow-note")?.innerText'))
+  console.log('fluxo executado:', await lastRun())
   await shot('12-fluxo-resultado')
+
+  // Editor essencial, com teclado e mouse de verdade.
+  const CTRL = 2
+  const SHIFT = 8
+  const key = async (k, mods = CTRL) => {
+    const code = `Key${k.toUpperCase()}`
+    for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: k.toUpperCase().charCodeAt(0), modifiers: mods })
+    await sleep(250)
+  }
+  const mouse = async (type, [x, y], mods = 0) => cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, modifiers: mods })
+  const click = async (p, mods = 0) => {
+    await mouse('mousePressed', p, mods)
+    await mouse('mouseReleased', p, mods)
+    await sleep(200)
+  }
+  const drag = async (from, to, mods = 0) => {
+    await mouse('mousePressed', from, mods)
+    for (let i = 1; i <= 15; i++) await mouse('mouseMoved', [from[0] + ((to[0] - from[0]) * i) / 15, from[1] + ((to[1] - from[1]) * i) / 15], mods), await sleep(16)
+    await mouse('mouseReleased', to, mods)
+    await sleep(300)
+  }
+  const frames = () => js('document.querySelectorAll(".react-flow__node-frames").length')
+  const selected = () => js('document.querySelectorAll(".react-flow__node.selected").length')
+  const idOf = t => js(`[...document.querySelectorAll('.react-flow__node-frames')].find(n => n.querySelector('header span')?.innerText === ${JSON.stringify(t)})?.dataset.id ?? ''`)
+  const box = sel => js(`(() => { const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height] : null })()`)
+  const centerOf = async sel => {
+    const b = await box(sel)
+    if (!b) throw new Error(`Sumiu do editor: ${sel}`)
+    return [b[0] + b[2] / 2, b[1] + b[3] / 2]
+  }
+  const pane = async () => {
+    const b = await box('.react-flow__pane')
+    return [b[0] + 16, b[1] + b[3] - 70]
+  }
+  const sampler = await idOf('Amostrador')
+  if (!sampler) throw new Error('Nó Amostrador não está no fluxo.')
+  const n0 = await frames()
+
+  // Copiar, colar e duplicar.
+  await click(await centerOf(`.react-flow__node[data-id="${sampler}"] header span`))
+  await key('c')
+  await mouse('mouseMoved', await pane())
+  await key('v')
+  await key('d')
+  const afterPaste = await frames()
+  // Desfazer duas vezes volta ao original; refazer traz um de volta.
+  await key('z')
+  await key('z')
+  const afterUndo = await frames()
+  await key('y')
+  const afterRedo = await frames()
+  await key('z')
+  console.log(`copiar/colar/duplicar: ${n0} -> ${afterPaste} | desfazer 2x: ${afterUndo} | refazer: ${afterRedo}`)
+  if (afterPaste !== n0 + 2 || afterUndo !== n0 || afterRedo !== n0 + 1) throw new Error('Copiar, colar, duplicar ou desfazer não funcionaram.')
+
+  // Desfazer um arrasto devolve o nó ao lugar.
+  const start = await box(`.react-flow__node[data-id="${sampler}"]`)
+  const grab = await centerOf(`.react-flow__node[data-id="${sampler}"] header span`)
+  await drag(grab, [grab[0] + 160, grab[1] + 90])
+  const moved = await box(`.react-flow__node[data-id="${sampler}"]`)
+  await key('z')
+  const back = await box(`.react-flow__node[data-id="${sampler}"]`)
+  console.log('arrastar e desfazer:', Math.round(moved[0] - start[0]), 'px ->', Math.round(back[0] - start[0]), 'px')
+  if (Math.abs(moved[0] - start[0]) < 20 || Math.abs(back[0] - start[0]) > 2) throw new Error('Desfazer o arrasto não devolveu o nó.')
+
+  // Seleção: Ctrl+A pega tudo; Shift + arrastar desenha um retângulo.
+  await key('a')
+  const all = await selected()
+  await click(await pane())
+  const texts = await js(`[...document.querySelectorAll('.react-flow__node-frames')].filter(n => n.querySelector('header span')?.innerText === 'Texto do prompt').map(n => { const r = n.getBoundingClientRect(); return [r.x, r.y, r.right, r.bottom] })`)
+  const x1 = Math.min(...texts.map(t => t[0])) - 12
+  const y1 = Math.min(...texts.map(t => t[1])) - 12
+  // Segura o Shift no teclado (o editor lê a tecla, como quando a pessoa segura) enquanto arrasta.
+  const shift = { key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 }
+  await cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...shift, modifiers: SHIFT })
+  await drag([x1, y1], [x1 + 60, Math.max(...texts.map(t => t[3])) - 20], SHIFT)
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...shift })
+  const boxed = await selected()
+  console.log(`selecionar tudo: ${all} de ${await frames()} | retângulo com Shift: ${boxed} nós`)
+  if (all < n0 || boxed < 2) throw new Error('Seleção múltipla não funcionou.')
+
+  // Agrupar (Ctrl+G) e arrastar o grupo pelo título leva os nós de dentro.
+  await key('g')
+  await waitFor('grupo criado', '!!document.querySelector(".fgroup")', 5)
+  const inside = await js(`[...document.querySelectorAll('.react-flow__node-frames')].find(n => n.querySelector('header span')?.innerText === 'Texto do prompt').dataset.id`)
+  const beforeGroup = await box(`.react-flow__node[data-id="${inside}"]`)
+  const head = await box('.fgroup-header')
+  await drag([head[0] + head[2] - 50, head[1] + head[3] / 2], [head[0] + head[2] + 70, head[1] + head[3] / 2 + 60])
+  const afterGroup = await box(`.react-flow__node[data-id="${inside}"]`)
+  console.log('grupo arrastado: nó de dentro andou', Math.round(afterGroup[0] - beforeGroup[0]), 'x', Math.round(afterGroup[1] - beforeGroup[1]), 'px')
+  if (Math.abs(afterGroup[0] - beforeGroup[0]) < 40) throw new Error('Arrastar o grupo não levou os nós de dentro.')
+  await shot('32-grupo')
+
+  // Fila: duas execuções com seeds novas; a segunda espera e é cancelada; a primeira termina.
+  const setSeed = n =>
+    js(`(() => {
+      const i = document.querySelector('.react-flow__node[data-id="${sampler}"] input[aria-label=seed]')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '${n}')
+      i.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+  await setSeed(Date.now() % 100000)
+  await js('document.querySelector(".flow-bar .btn.primary").click()')
+  await waitFor('primeira execução rodando', '[...document.querySelectorAll(".flow-queue li")].some(l => l.dataset.state === "running")', 60)
+  await setSeed((Date.now() % 100000) + 7)
+  await js('document.querySelector(".flow-bar .btn.primary").click()')
+  await waitFor('segunda na fila', '[...document.querySelectorAll(".flow-queue li")].some(l => l.dataset.state === "waiting")', 10)
+  await sleep(600)
+  console.log('fila:', await js('document.querySelector(".flow-bar .btn.primary").innerText'), '|', await js('[...document.querySelectorAll(".flow-queue li")].map(l => l.innerText.replace(/\\n/g, " ")).join(" / ")'))
+  await shot('33-fila')
+  await js('[...document.querySelectorAll(".flow-queue li")].find(l => l.dataset.state === "waiting").querySelector(".btn").click()')
+  await waitFor('segunda cancelada', '[...document.querySelectorAll(".flow-queue li")].some(l => l.dataset.state === "canceled")', 20)
+  await waitFor('primeira pronta', '![...document.querySelectorAll(".flow-queue li")].some(l => l.dataset.state === "running" || l.dataset.state === "waiting")', 300)
+  console.log('fila depois:', await js('[...document.querySelectorAll(".flow-queue li")].slice(-2).map(l => l.dataset.state + ": " + l.innerText.replace(/\\n/g, " ")).join(" / ")'))
+
+  // Tempo de cada nó, e o que veio reaproveitado ao executar de novo sem mudar nada.
+  const times = await js('[...document.querySelectorAll(".fnode-time")].map(t => t.closest(".fnode").querySelector("header span").innerText + " " + t.innerText).join(" | ")')
+  console.log('tempo por nó:', times)
+  if (!times) throw new Error('Os nós não mostraram o tempo da execução.')
+  await js('document.querySelector(".flow-bar .btn.primary").click()')
+  await waitFor('execução reaproveitada', '!![...document.querySelectorAll(".flow-queue li")].pop() && [...document.querySelectorAll(".flow-queue li")].pop().dataset.state === "done" && document.querySelectorAll(".fnode-time[data-cached]").length > 0', 120)
+  console.log('reaproveitados:', await js('document.querySelectorAll(".fnode-time[data-cached]").length'), 'nós')
+
+  // Executar até aqui num nó do meio (Decodificar imagem): só o caminho até ele roda e a imagem aparece nele.
+  const decode = await idOf('Decodificar imagem')
+  await setSeed((Date.now() % 100000) + 13)
+  await js(`document.querySelector('.react-flow__node[data-id="${decode}"] .fnode-play').click()`)
+  await waitFor('imagem no nó Decodificar', `!!document.querySelector('.react-flow__node[data-id="${decode}"] .fnode-images img')`, 300)
+  await sleep(1000)
+  console.log('executar até aqui:', await lastRun())
+  await shot('34-ate-aqui')
 
   // Abrir fluxos soltando arquivos no editor: .json do ComfyUI (simples e com subgrafo) e .png gerado pelo Frames.
   const dropText = (name, text) =>
@@ -382,12 +467,12 @@ try {
   await js('document.querySelector(".flow-bar .btn.primary").click()')
   await waitFor('imagem no nó de saída (fluxo da imagem)', '!!document.querySelector(".fnode[data-output] .fnode-images img")', 300)
   await sleep(1200)
-  console.log('fluxo da imagem executado:', await note())
+  console.log('fluxo da imagem executado:', await lastRun())
   await shot('17-fluxo-da-imagem')
   console.log('verify: ok')
 } catch (err) {
   console.error('verify: FALHOU -', err.message)
   process.exitCode = 1
 } finally {
-  app.kill()
+  app?.close()
 }
