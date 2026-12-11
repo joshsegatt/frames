@@ -407,92 +407,97 @@ handle('frames:run-flow', async (_e, prompt, opts) => {
   if (!run || jobs.has(`flow:${run}`)) return { ok: false, message: 'Execução inválida.', nodeErrors: {} }
   /** @param {Record<string, unknown>} ev */
   const tell = ev => send('frames:flow', { run, ...ev })
-  await boot()
-  if (!engine) return { ok: false, message: 'O motor não está ligado.', nodeErrors: {} }
-  // Um download pode ter zerado o catálogo: lê de novo do motor.
-  const known = await (catalog ??= fetch(`${engine.url}/object_info`).then(r => r.json()))
-  // O pedido vem do editor: forma conferida aqui, conteúdo validado pelo próprio motor.
-  const entries = prompt && typeof prompt === 'object' ? Object.entries(prompt) : []
-  // Limites folgados para fluxo pesado; servem só para barrar pedido absurdo.
-  if (!entries.length || entries.length > 5000 || JSON.stringify(prompt).length > 20_000_000) return { ok: false, message: 'Fluxo vazio ou grande demais.', nodeErrors: {} }
-  for (const [id, node] of entries) {
-    if (!node || typeof node !== 'object' || typeof node.inputs !== 'object' || !(node.class_type in known)) {
-      return { ok: false, message: 'O fluxo tem um nó que o motor não conhece.', nodeErrors: { [id]: 'Nó desconhecido.' } }
-    }
-  }
-  const started = Date.now()
-  // Tempo de cada nó: do aviso de que ele começou até o próximo começar (ou o fim).
+  // Registrado já no começo: um Cancelar que chega enquanto o motor ainda liga vale para esta execução.
+  const job = track(`flow:${run}`)
   /** @type {string | null} */
   let current = null
-  let since = 0
-  /** @param {string | null} node */
-  const step = node => {
-    if (current) tell({ type: 'time', node: current, ms: Date.now() - since })
-    current = node
-    since = Date.now()
-    tell({ type: 'node', node })
-  }
-  const job = track(`flow:${run}`)
   try {
-    const images = await runGraph(
-      engine.url,
-      prompt,
-      (done, total) => tell({ type: 'progress', done, total }),
-      ({ mime, bytes }) => send('frames:preview', `data:${mime};base64,${bytes.toString('base64')}`),
-      step,
-      id => {
-        job.queued(id)
-        tell({ type: 'queued' })
-      },
-      {
-        targets,
-        signal: job.signal,
-        onMessage: (type, data) => {
-          if (type === 'execution_start') tell({ type: 'start' })
-          else if (type === 'execution_cached') tell({ type: 'cached', nodes: (data?.nodes ?? []).map(String) })
-        },
-      },
-    )
-    const seconds = Math.round((Date.now() - started) / 1000)
-    /** @type {Entry[]} */
-    const saved = []
-    const results = images.map(img => {
-      // Só o que vai para a pasta de saída entra no histórico; prévias (pasta temporária) voltam como imagem embutida.
-      if (img.type === 'output' && !img.subfolder) {
-        const video = /\.(mp4|webm|mov)$/i.test(img.filename)
-        // Vídeo: tamanho e duração do que foi pedido ao motor (o arquivo não é PNG).
-        const [width, height] = video ? [Number(firstValue(prompt, ['width']) ?? 0), Number(firstValue(prompt, ['height']) ?? 0)] : pngSize(img.bytes)
-        const frames = Number(firstValue(prompt, ['length']))
-        const fps = Number(firstValue(prompt, ['fps', 'frame_rate']))
-        saved.push({
-          ...(video ? { kind: /** @type {const} */ ('video'), ...(frames > 0 && fps > 0 ? { duration: Math.round((frames / fps) * 10) / 10 } : {}) } : {}),
-          file: img.filename,
-          prompt: String(firstValue(prompt, ['text']) ?? 'Fluxo'),
-          seed: Number(firstValue(prompt, ['seed', 'noise_seed']) ?? 0),
-          steps: Number(firstValue(prompt, ['steps']) ?? 0),
-          cfg: Number(firstValue(prompt, ['cfg']) ?? 0),
-          width,
-          height,
-          model: String(firstValue(prompt, ['ckpt_name']) ?? ''),
-          seconds,
-          at: Date.now(),
-          graph: prompt,
-          engine: ENGINE_TAG,
-        })
-        return { node: img.node, src: `frames://output/${encodeURIComponent(img.filename)}` }
+    await boot()
+    if (!engine) return { ok: false, message: 'O motor não está ligado.', nodeErrors: {} }
+    // Um download pode ter zerado o catálogo: lê de novo do motor.
+    const known = await (catalog ??= fetch(`${engine.url}/object_info`).then(r => r.json()))
+    // O pedido vem do editor: forma conferida aqui, conteúdo validado pelo próprio motor.
+    const entries = prompt && typeof prompt === 'object' ? Object.entries(prompt) : []
+    // Limites folgados para fluxo pesado; servem só para barrar pedido absurdo.
+    if (!entries.length || entries.length > 5000 || JSON.stringify(prompt).length > 20_000_000) return { ok: false, message: 'Fluxo vazio ou grande demais.', nodeErrors: {} }
+    for (const [id, node] of entries) {
+      if (!node || typeof node !== 'object' || typeof node.inputs !== 'object' || !(node.class_type in known)) {
+        return { ok: false, message: 'O fluxo tem um nó que o motor não conhece.', nodeErrors: { [id]: 'Nó desconhecido.' } }
       }
-      const mime = /\.webp$/i.test(img.filename) ? 'image/webp' : /\.jpe?g$/i.test(img.filename) ? 'image/jpeg' : /\.(mp4|webm|mov)$/i.test(img.filename) ? null : 'image/png'
-      // Vídeo de prévia (pasta temporária) não vira imagem embutida: o nó fica sem resultado.
-      return mime ? { node: img.node, src: `data:${mime};base64,${img.bytes.toString('base64')}` } : null
-    })
-    if (saved.length) addHistory(saved)
-    return { ok: true, results: results.filter(Boolean), saved, seconds }
-  } catch (err) {
-    const e = /** @type {Error & { nodeErrors?: Record<string, string> }} */ (err)
-    return { ok: false, message: e.message, nodeErrors: e.nodeErrors ?? {} }
+    }
+    if (job.signal.aborted) return { ok: false, message: 'Geração cancelada.', nodeErrors: {} }
+    const started = Date.now()
+    // Tempo de cada nó: do aviso de que ele começou até o próximo começar (ou o fim).
+    let since = 0
+    /** @param {string | null} node */
+    const step = node => {
+      if (current) tell({ type: 'time', node: current, ms: Date.now() - since })
+      current = node
+      since = Date.now()
+      tell({ type: 'node', node })
+    }
+    try {
+      const images = await runGraph(
+        engine.url,
+        prompt,
+        (done, total) => tell({ type: 'progress', done, total }),
+        ({ mime, bytes }) => send('frames:preview', `data:${mime};base64,${bytes.toString('base64')}`),
+        step,
+        id => {
+          job.queued(id)
+          tell({ type: 'queued' })
+        },
+        {
+          targets,
+          signal: job.signal,
+          onMessage: (type, data) => {
+            if (type === 'execution_start') tell({ type: 'start' })
+            else if (type === 'execution_cached') tell({ type: 'cached', nodes: (data?.nodes ?? []).map(String) })
+          },
+        },
+      )
+      const seconds = Math.round((Date.now() - started) / 1000)
+      /** @type {Entry[]} */
+      const saved = []
+      const results = images.map(img => {
+        // Só o que vai para a pasta de saída entra no histórico; prévias (pasta temporária) voltam como imagem embutida.
+        if (img.type === 'output' && !img.subfolder) {
+          const video = /\.(mp4|webm|mov)$/i.test(img.filename)
+          // Vídeo: tamanho e duração do que foi pedido ao motor (o arquivo não é PNG).
+          const [width, height] = video ? [Number(firstValue(prompt, ['width']) ?? 0), Number(firstValue(prompt, ['height']) ?? 0)] : pngSize(img.bytes)
+          const frames = Number(firstValue(prompt, ['length']))
+          const fps = Number(firstValue(prompt, ['fps', 'frame_rate']))
+          saved.push({
+            ...(video ? { kind: /** @type {const} */ ('video'), ...(frames > 0 && fps > 0 ? { duration: Math.round((frames / fps) * 10) / 10 } : {}) } : {}),
+            file: img.filename,
+            prompt: String(firstValue(prompt, ['text']) ?? 'Fluxo'),
+            seed: Number(firstValue(prompt, ['seed', 'noise_seed']) ?? 0),
+            steps: Number(firstValue(prompt, ['steps']) ?? 0),
+            cfg: Number(firstValue(prompt, ['cfg']) ?? 0),
+            width,
+            height,
+            model: String(firstValue(prompt, ['ckpt_name']) ?? ''),
+            seconds,
+            at: Date.now(),
+            graph: prompt,
+            engine: ENGINE_TAG,
+          })
+          return { node: img.node, src: `frames://output/${encodeURIComponent(img.filename)}` }
+        }
+        const mime = /\.webp$/i.test(img.filename) ? 'image/webp' : /\.jpe?g$/i.test(img.filename) ? 'image/jpeg' : /\.(mp4|webm|mov)$/i.test(img.filename) ? null : 'image/png'
+        // Vídeo de prévia (pasta temporária) não vira imagem embutida: o nó fica sem resultado.
+        return mime ? { node: img.node, src: `data:${mime};base64,${img.bytes.toString('base64')}` } : null
+      })
+      if (saved.length) addHistory(saved)
+      return { ok: true, results: results.filter(Boolean), saved, seconds }
+    } catch (err) {
+      const e = /** @type {Error & { nodeErrors?: Record<string, string> }} */ (err)
+      return { ok: false, message: e.message, nodeErrors: e.nodeErrors ?? {} }
+    }
   } finally {
     job.done()
-    if (current) step(null)
+    // Parou no meio (cancelado ou erro): o nó que rodava não terminou, então não ganha tempo nem "concluído".
+    if (current) tell({ type: 'stopped', node: current })
   }
 })
 

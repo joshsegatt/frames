@@ -256,7 +256,10 @@ try {
   // O editor reabre o último fluxo usado; o teste parte sempre do fluxo padrão.
   await js('[...document.querySelectorAll(".flow-bar .btn")].find(b => b.innerText.includes("Fluxo padrão")).click()')
   await waitFor('fluxo padrão', 'document.querySelectorAll(".react-flow__node").length === 7', 10)
-  await waitFor('ligações do editor', 'document.querySelectorAll(".react-flow__edge").length >= 9', 10)
+  await waitFor('ligações do editor', 'document.querySelectorAll(".react-flow__edge").length >= 9', 10).catch(async err => {
+    console.log('diagnóstico:', await js(`JSON.stringify({ nós: document.querySelectorAll('.react-flow__node').length, medidos: [...document.querySelectorAll('.react-flow__node')].filter(n => n.offsetWidth).length, ligaçõesNaTela: document.querySelectorAll('.react-flow__edge').length, ligaçõesSalvas: JSON.parse(localStorage.getItem('frames.flow.v2') ?? '{}').edges?.length, alças: document.querySelectorAll('.react-flow__handle').length, visível: document.visibilityState, foco: document.hasFocus() })`))
+    throw err
+  })
   await sleep(800)
   console.log('fluxo:', await js('document.querySelectorAll(".react-flow__node").length'), 'nós,', await js('document.querySelectorAll(".react-flow__edge").length'), 'ligações | texto ComfyUI visível:', await js('/comfyui/i.test(document.body.innerText) ? "sim" : "nenhum"'))
   await shot('07-fluxo')

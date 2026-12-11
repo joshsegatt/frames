@@ -40,6 +40,8 @@ async function connect(target) {
       if (await js(expression)) return
       await sleep(250)
     }
+    // Na falha, guarda o que estava na tela para entender o porquê.
+    await shot('falha').catch(() => {})
     throw new Error(`Não aconteceu em ${seconds}s: ${what}`)
   }
   return { cdp, js, shot, waitFor }

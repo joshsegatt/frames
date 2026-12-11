@@ -518,7 +518,16 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
     const snap = from.current.pop()
     if (!snap) return
     to.current.push(now.current)
-    setNodes(snap.nodes)
+    // Desfazer mexe na edição, não no que a execução mostrou: status, imagens e tempos ficam como estão.
+    const live = new Map(now.current.nodes.map(n => [n.id, n]))
+    setNodes(
+      snap.nodes.map(n => {
+        const cur = live.get(n.id)
+        if (!isFrames(n) || !cur || !isFrames(cur)) return n
+        const { status, error, images, ms, cached } = cur.data
+        return { ...n, data: { ...n.data, status, error, images, ms, cached } }
+      }),
+    )
     setEdges(snap.edges)
     lastCommit.current = { at: 0, key: '' }
   }
@@ -673,8 +682,12 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
     setNodes(list => [{ ...group, selected: true }, ...list.map(n => ({ ...n, selected: false }))])
   }
 
+  // Cada fluxo aberto ganha um número: resultados de execuções de um fluxo anterior não caem nos nós deste.
+  const generation = useRef(0)
+  const runGeneration = useRef(new Map<string, number>())
   const show = (graph: { nodes: FlowNode[]; edges: FlowEdge[]; groups: FlowGroup[] }, flowName: string) => {
     commit()
+    generation.current++
     const next = [...toGroups(graph.groups), ...toNodes(graph.nodes)]
     setNodes(next)
     setEdges(styled(catalog, next, graph.edges))
@@ -739,13 +752,17 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
   // Muda só os nós que mudam de fato: os outros mantêm o mesmo objeto e não redesenham.
   const patchNodes = useCallback(
     (fn: (n: FNode) => Partial<FData> | null) =>
-      setNodes(list =>
-        list.map(n => {
+      setNodes(list => {
+        let changed = false
+        const next = list.map((n): AnyNode => {
           if (!isFrames(n)) return n
           const patch = fn(n)
-          return patch ? { ...n, data: { ...n.data, ...patch } } : n
-        }),
-      ),
+          if (!patch) return n
+          changed = true
+          return { ...n, data: { ...n.data, ...patch } }
+        })
+        return changed ? next : list // nada mudou: mesma lista, o React Flow não reprocessa
+      }),
     [setNodes],
   )
 
@@ -753,9 +770,13 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
   useEffect(
     () =>
       window.api.onFlow(ev => {
+        // Execução de um fluxo que já não está aberto: só a fila se atualiza, os nós não.
+        const current = runGeneration.current.get(ev.run) === generation.current
         if (ev.type === 'start') setRuns(list => list.map(r => (r.id === ev.run ? { ...r, state: 'running' } : r)))
         else if (ev.type === 'progress') setRuns(list => list.map(r => (r.id === ev.run ? { ...r, progress: { done: ev.done, total: ev.total } } : r)))
+        else if (!current) return
         else if (ev.type === 'node') patchNodes(n => (n.id === ev.node ? { status: 'running' } : n.data.status === 'running' ? { status: 'done' } : null))
+        else if (ev.type === 'stopped') patchNodes(n => (n.data.status === 'running' ? { status: undefined } : null))
         else if (ev.type === 'time') patchNodes(n => (n.id === ev.node ? { ms: ev.ms, cached: false } : null))
         else if (ev.type === 'cached') {
           const hit = new Set(ev.nodes)
@@ -797,6 +818,8 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
       }
     }
     const id = `r${Date.now().toString(36)}${++counter.current}`
+    const gen = generation.current
+    runGeneration.current.set(id, gen)
     // Ordem de chegada; das terminadas, só as 2 últimas continuam na lista.
     setRuns(list => {
       const keep = new Set(list.filter(r => r.state !== 'waiting' && r.state !== 'running').slice(-2).map(r => r.id))
@@ -806,10 +829,11 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
     const finish = (patch: Partial<Run>) => setRuns(list => list.map(r => (r.id === id ? { ...r, ...patch, progress: undefined } : r)))
     try {
       const res = await window.api.runFlow(request, { run: id, targets })
+      const here = gen === generation.current
       if (!res.ok) {
         const canceled = res.message === 'Geração cancelada.'
         finish({ state: canceled ? 'canceled' : 'error', text: canceled ? 'Cancelado' : res.message })
-        if (!canceled) {
+        if (!canceled && here) {
           patchNodes(n => (res.nodeErrors[n.id] ? { status: 'error', error: res.nodeErrors[n.id] } : null))
           setNote({ kind: 'error', text: res.message })
         }
@@ -817,11 +841,13 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
       }
       const byNode: Record<string, string[]> = {}
       for (const r of res.results) (byNode[r.node === UNTIL ? target! : r.node] ??= []).push(r.src)
-      patchNodes(n => (n.id in request || byNode[n.id] ? { status: n.id in request ? 'done' : n.data.status, images: byNode[n.id] ?? n.data.images } : null))
+      if (here) patchNodes(n => (n.id in request || byNode[n.id] ? { status: n.id in request ? 'done' : n.data.status, images: byNode[n.id] ?? n.data.images } : null))
       finish({ state: 'done', text: `Pronto em ${res.seconds}s${res.saved.length ? ` · ${res.saved.length} no histórico` : ''}` })
       if (res.saved.length) onSaved(res.saved)
     } catch (err) {
       finish({ state: 'error', text: message(err) })
+    } finally {
+      runGeneration.current.delete(id)
     }
   }
   const runRef = useRef(run)
@@ -843,8 +869,10 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
       else if (typing || palette) return // dentro de um campo, os atalhos de texto são do próprio campo
       else if (mod && k === 'z' && !e.shiftKey) undo()
       else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) redo()
-      else if (mod && k === 'c') copy()
-      else if (mod && k === 'x') copy() && removeSelected()
+      else if (mod && (k === 'c' || k === 'x')) {
+        if (!copy()) return // nada selecionado: deixa copiar texto normalmente (ex.: o aviso de erro)
+        if (k === 'x') removeSelected()
+      }
       else if (mod && k === 'v') paste()
       else if (mod && k === 'd') copy() && paste({ x: 40, y: 40 })
       else if (mod && k === 'a') selectAll()

@@ -80,6 +80,7 @@ export type FlowRun =
 export type FlowEvent = { run: string } & (
   | { type: 'queued' | 'start' }
   | { type: 'node'; node: string | null }
+  | { type: 'stopped'; node: string }
   | { type: 'cached'; nodes: string[] }
   | { type: 'time'; node: string; ms: number }
   | { type: 'progress'; done: number; total: number }
