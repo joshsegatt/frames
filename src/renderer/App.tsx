@@ -41,7 +41,7 @@ import { Extensions } from './Extensions'
 import { Models } from './Models'
 import { fitOf as fitOf_, modelName } from './fit'
 import { VIDEO_SIZES } from '../engine/video.mjs'
-import type { AppInfo, AppRequest, BootInfo, Entry, GenerateParams, ImageModel, MemorySetting, SavedParams, Status, VideoParams, VideoStatus } from './frames'
+import type { AppInfo, AppRequest, BootInfo, Entry, GenerateParams, ImageModel, MemorySetting, SavedParams, Status, UpdateState, VideoParams, VideoStatus } from './frames'
 
 type View = 'image' | 'video' | 'flow' | 'history' | 'favorites' | 'models' | 'templates' | 'settings' | 'extensions'
 
@@ -204,6 +204,11 @@ export function App() {
   const [bootError, setBootError] = useState('')
   const [phase, setPhase] = useState<'installing' | 'starting'>('starting')
   const [log, setLog] = useState('')
+  // Primeira instalação: o passo em andamento e o que impede começar (falta de espaço, placa sem suporte).
+  const [step, setStep] = useState<{ n: number; total: number; label: string } | null>(null)
+  const [preflight, setPreflight] = useState<{ kind: 'disk' | 'gpu'; text: string }[]>([])
+  const [update, setUpdate] = useState<UpdateState | null>(null)
+  const [diagCopied, setDiagCopied] = useState(false)
   const [status, setStatus] = useState<Status | null>(null)
 
   const [view, setView] = useState<View>('image')
@@ -286,12 +291,23 @@ export function App() {
   const narrow = useNarrow()
   // Aba Vídeo sem o modelo e sem vídeo escolhido: o aviso de baixar toma a tela (não há campo de texto).
   const videoGate = isVideo && !appActive && !videoStatus?.ready && !shown.video
-  const showPanel = view === 'image' || (isVideo && (appActive || !!videoStatus?.ready))
+  // Sem o motor pronto não há modelo para ajustar: o painel espera (antes mostrava "Nenhum modelo · instalado" na instalação).
+  const showPanel = !!boot && (view === 'image' || (isVideo && (appActive || !!videoStatus?.ready)))
   // Janela estreita: o painel entra na área principal, embaixo do campo de texto, e a lateral fica só com ícones.
   const panelBeside = showPanel && !narrow
 
-  const start = () => {
+  // Primeira vez: confere disco e placa antes de baixar. Falta de espaço para; placa sem suporte pede o "seguir mesmo assim".
+  const start = async (anyway = false) => {
     setBootError('')
+    setPreflight([])
+    if (!anyway) {
+      try {
+        const problems = await window.api.preflight()
+        if (problems.length) return setPreflight(problems)
+      } catch (err) {
+        return setBootError(message(err))
+      }
+    }
     window.api
       .boot()
       .then(info => {
@@ -304,7 +320,15 @@ export function App() {
   }
 
   useEffect(() => {
-    const off = [window.api.onPhase(setPhase), window.api.onLog(setLog), window.api.onProgress(setProgress), window.api.onPreview(setPreview)]
+    const off = [
+      window.api.onPhase(setPhase),
+      window.api.onLog(setLog),
+      window.api.onInstallStep(setStep),
+      window.api.onUpdate(setUpdate),
+      window.api.onProgress(setProgress),
+      window.api.onPreview(setPreview),
+    ]
+    window.api.updateState().then(u => u && setUpdate(u)).catch(() => {})
     start()
     window.api.history().then(setHistory)
     return () => off.forEach(fn => fn())
@@ -681,6 +705,25 @@ export function App() {
   const fill = (value: number, min: number, max: number) => ({ '--fill': `${((value - min) / (max - min)) * 100}%` }) as CSSProperties
   const homeActive = view === 'image' || view === 'video' || view === 'flow'
   const tabIndex = ['image', 'video', 'flow'].indexOf(view)
+
+  // "Copiar diagnóstico": em Ajustes e na tela de erro do motor (quando mais se precisa dele, Ajustes nem abre).
+  const diagButton = (
+    <button
+      className="btn"
+      onClick={() =>
+        window.api
+          .diagnostics()
+          .then(() => {
+            setDiagCopied(true)
+            setTimeout(() => setDiagCopied(false), 2000)
+          })
+          .catch(err => setError(message(err)))
+      }
+    >
+      <Icon>{diagCopied ? icons.check : icons.copy}</Icon>
+      {diagCopied ? 'Diagnóstico copiado' : 'Copiar diagnóstico'}
+    </button>
+  )
 
   const panel = (
       <aside className="panel" aria-label="Ajustes" hidden={!showPanel}>
@@ -1205,6 +1248,19 @@ export function App() {
             </button>
           ))}
         </div>
+        {update && (
+          // Atualização: baixa sozinha; pronta, instala ao fechar ou agora, com um clique.
+          update.state === 'ready' ? (
+            <button className="btn small update" onClick={() => window.api.updateInstall().catch(err => setError(message(err)))}>
+              <Icon size={15}>{icons.download}</Icon>
+              Reiniciar e atualizar para {update.version}
+            </button>
+          ) : (
+            <span className="update-note" role="status">
+              Baixando a versão {update.version} · {update.percent ?? 0}%
+            </span>
+          )
+        )}
         <span className="reading">
           <Icon>{icons.queue}</Icon>
           Fila <b>{status?.queue ?? 0}</b>
@@ -1216,13 +1272,41 @@ export function App() {
           <div className="notice">
             <h1>O motor não ligou</h1>
             <p className="detail">{bootError}</p>
-            <button className="btn" onClick={start}>Tentar de novo</button>
+            <div className="notice-actions">
+              <button className="btn" onClick={() => start()}>Tentar de novo</button>
+              {diagButton}
+            </div>
+            <p className="muted">O diagnóstico vai para a área de transferência, sem a sua pasta nem o seu nome. Cole numa mensagem para quem te passou o Frames.</p>
+          </div>
+        ) : preflight.length ? (
+          <div className="notice">
+            <h1>{preflight.some(p => p.kind === 'disk') ? 'Falta espaço para instalar' : 'Sua placa de vídeo não tem suporte'}</h1>
+            {preflight.map(p => (
+              <p key={p.kind} className="detail">
+                {p.text}
+              </p>
+            ))}
+            {preflight.some(p => p.kind === 'disk') ? (
+              <button className="btn" onClick={() => start()}>Tentar de novo</button>
+            ) : (
+              <button className="btn" onClick={() => start(true)}>Instalar mesmo assim</button>
+            )}
           </div>
         ) : !boot ? (
           <div className="notice art">
             <Galaxy />
             <h1>{phase === 'installing' ? 'Instalando o motor' : 'Ligando o motor'}</h1>
             <p>{phase === 'installing' ? 'Só na primeira vez. São alguns GB de download.' : 'Leva alguns segundos.'}</p>
+            {phase === 'installing' && step && (
+              <div className="install-step">
+                <b>
+                  Passo {step.n} de {step.total} · {step.label}
+                </b>
+                <div className="bar" role="progressbar" aria-label="Instalação" aria-valuemin={0} aria-valuemax={step.total} aria-valuenow={step.n - 1}>
+                  <i style={{ width: `${((step.n - 1) / step.total) * 100}%` }} />
+                </div>
+              </div>
+            )}
             <p className="log">{log}</p>
           </div>
         ) : view === 'flow' ? (
@@ -1313,6 +1397,9 @@ export function App() {
                 {error}
               </p>
             )}
+            <h2>Algo deu errado?</h2>
+            <p className="muted">Copia versões, placa, disco e os últimos erros, sem a sua pasta nem o seu nome. Nada é enviado: você cola onde quiser.</p>
+            {diagButton}
           </section>
         ) : view === 'models' ? (
           <Models
@@ -1559,7 +1646,7 @@ export function App() {
             <span>Frames {boot.version}</span>
           </>
         ) : (
-          !bootError && <span>{phase === 'installing' ? 'Instalando o motor' : 'Ligando o motor'}</span>
+          !bootError && <span>{preflight.length ? 'Instalação parada' : phase === 'installing' ? 'Instalando o motor' : 'Ligando o motor'}</span>
         )}
       </footer>
     </div>

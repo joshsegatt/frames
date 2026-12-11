@@ -6,7 +6,8 @@ import { pathToFileURL } from 'node:url'
 import { checkpoints, options, runGraph, txt2img } from './engine/client.mjs'
 import { downloadModel } from './engine/download.mjs'
 import { VIDEO_TEMPLATE, videoPrompt } from './engine/video.mjs'
-import { ENGINE_TAG, enginePaths, framesHome, install, installPlan, rollbackEngine } from './engine/install.mjs'
+import { checkSetup, ENGINE_TAG, enginePaths, framesHome, gpuNames, install, installPlan, preflight, rollbackEngine } from './engine/install.mjs'
+import { appendLog, diagnosticText, readTail } from './engine/diagnostics.mjs'
 import { pngText } from './renderer/flow/import.mjs'
 import { parseCatalog } from './renderer/flow/graph.mjs'
 import { adjustImage, IMAGE_TEMPLATES, imagePrompt } from './engine/image.mjs'
@@ -33,6 +34,16 @@ const historyFile = path.join(data, 'frames-history.json')
 const outputFile = (/** @type {unknown} */ name) => path.join(outputDir, path.basename(String(name)))
 const inputDir = path.join(data, 'input')
 const settingsFile = path.join(data, 'frames-settings.json')
+// Log local (o "Copiar diagnóstico" lê dele). Falhar ao escrever o log nunca derruba o app.
+const logFile = path.join(data, 'logs', 'frames.log')
+const writeLog = (/** @type {string} */ line) => {
+  try {
+    appendLog(logFile, line)
+  } catch {
+    // disco cheio ou pasta sem permissão: segue sem log
+  }
+}
+process.on('unhandledRejection', err => writeLog(`Erro sem tratamento: ${err instanceof Error ? err.message : String(err)}`))
 
 /** @typedef {import('./engine/run.mjs').MemorySetting} MemorySetting */
 const MEMORY = ['auto', 'economy', 'max']
@@ -110,9 +121,17 @@ const indexUrl = pathToFileURL(indexHtml).href
  * @param {string} channel @param {(e: Electron.IpcMainInvokeEvent, ...args: any[]) => any} fn
  */
 const handle = (channel, fn) =>
-  ipcMain.handle(channel, (e, ...args) => {
+  ipcMain.handle(channel, async (e, ...args) => {
     if (!win || e.sender !== win.webContents || e.senderFrame?.url !== indexUrl) throw new Error('Origem não autorizada.')
-    return fn(e, ...args)
+    try {
+      return await fn(e, ...args)
+    } catch (err) {
+      // Os últimos erros vão para o log local (diagnóstico); a mensagem segue para a tela como antes.
+      // Cancelar é escolha do usuário, não erro: não empurra os erros de verdade para fora do diagnóstico.
+      const text = err instanceof Error ? err.message : String(err)
+      if (text !== 'Geração cancelada.') writeLog(`${channel}: ${text}`)
+      throw err
+    }
   })
 
 /** @param {string} channel @param {unknown} payload */
@@ -127,12 +146,16 @@ function boot() {
   if (maintenance && !booting) return Promise.reject(new Error('O motor está sendo religado para as extensões. Tente de novo em instantes.'))
   booting ??= (async () => {
     /** @param {string} line */
-    const log = line => send('frames:log', line.replace(/comfy[- ]?ui/gi, 'motor'))
+    const log = line => {
+      const text = line.replace(/comfy[- ]?ui/gi, 'motor')
+      writeLog(text)
+      send('frames:log', text)
+    }
     const plan = installPlan(home)
     if (plan === 'held') log(`A versão ${ENGINE_TAG} do motor não ligou neste computador; usando a anterior.`)
     else if (plan !== 'ready') {
       send('frames:phase', 'installing')
-      await install({ home, log })
+      await install({ home, log, step: (n, total, label) => send('frames:install-step', { n, total, label }) })
     }
     send('frames:phase', 'starting')
     const settings = readSettings()
@@ -189,6 +212,81 @@ function boot() {
 }
 
 handle('frames:boot', boot)
+
+// Antes da primeira instalação: falta de espaço e placa sem suporte, antes de baixar os ~10 GB.
+// Só na instalação do zero: numa troca de versão do motor a antiga segue funcionando, e bloquear o app seria pior.
+handle('frames:preflight', () => {
+  // Para provar a tela sem um PC limpo: FRAMES_TEST_PREFLIGHT=disk|gpu finge o problema (as mensagens são as reais).
+  const test = process.env.FRAMES_TEST_PREFLIGHT
+  if (test) return checkSetup({ freeBytes: test === 'disk' ? 12 * 2 ** 30 : 200 * 2 ** 30, drive: 'C:\\', gpus: test === 'gpu' ? ['Intel(R) UHD Graphics 770'] : ['NVIDIA GeForce RTX 4060'] })
+  return installPlan(home) === 'fresh' ? preflight(home) : []
+})
+
+// "Copiar diagnóstico": versões, placa, disco, extensões e o fim do log, sem a pasta nem o nome do usuário.
+// Copia daqui (a página não tem permissão de área de transferência) e devolve o texto.
+handle('frames:diagnostics', async () => {
+  const info = booting ? await booting.catch(() => null) : null
+  const disk = statfsSync(path.parse(path.resolve(home)).root)
+  let gpu = info?.gpu
+  if (!gpu) {
+    try {
+      gpu = gpuNames().join(', ') || 'não identificada'
+    } catch {
+      gpu = 'não identificada'
+    }
+  }
+  const settings = readSettings()
+  const installed = readExtensions(home).installed
+  const text = diagnosticText(
+    {
+      app: app.getVersion(),
+      engine: ENGINE_TAG,
+      electron: process.versions.electron,
+      os: `${os.version()} ${os.release()}`,
+      gpu,
+      vramGb: info?.vramGb ?? settings.vramGb,
+      ramGb: Math.round(os.totalmem() / 2 ** 30),
+      home,
+      freeGb: Math.floor((disk.bavail * disk.bsize) / 2 ** 30),
+      memory: `${settings.memory}${info ? ` (${info.memory.mode})` : ''}`,
+      extensions: Object.keys(installed).filter(id => installed[id]?.enabled),
+      log: readTail(logFile, 80),
+    },
+    os.homedir(),
+  )
+  clipboard.writeText(text)
+  return text
+})
+
+// Atualização automática (só no app instalado): baixa em segundo plano a versão publicada no GitHub e instala ao reiniciar.
+// Rascunhos não aparecem para ninguém: só a versão que o dono publicar.
+/** @type {{ state: 'downloading' | 'ready', version: string, percent?: number } | null} */
+let update = null
+/** @type {import('electron-updater').AppUpdater | null} */
+let updater = null
+async function checkUpdates() {
+  if (!app.isPackaged) return
+  const { autoUpdater } = (await import('electron-updater')).default
+  updater = autoUpdater
+  autoUpdater.autoDownload = true
+  autoUpdater.autoInstallOnAppQuit = true
+  const tell = (/** @type {typeof update} */ u) => send('frames:update', (update = u))
+  autoUpdater.on('update-available', i => tell({ state: 'downloading', version: i.version, percent: 0 }))
+  autoUpdater.on('download-progress', p => update && tell({ ...update, percent: Math.floor(p.percent) }))
+  autoUpdater.on('update-downloaded', i => tell({ state: 'ready', version: i.version }))
+  autoUpdater.on('error', err => {
+    writeLog(`Atualização: ${err.message}`)
+    // Download que falhou não fica preso em "Baixando": some do topo e tenta de novo na próxima abertura.
+    if (update?.state === 'downloading') tell(null)
+  })
+  await autoUpdater.checkForUpdates().catch(err => writeLog(`Atualização: ${err.message}`))
+}
+handle('frames:update-state', () => update)
+// Reiniciar agora: o motor desliga no 'quit' e o instalador troca a versão (dados ficam na pasta de dados).
+handle('frames:update-install', () => {
+  if (update?.state !== 'ready' || !updater) throw new Error('Nenhuma atualização pronta.')
+  updater.quitAndInstall()
+})
 handle('frames:history', readHistory)
 
 // Estado vivo para o rodapé: memória de vídeo em uso, fila do motor e espaço livre no disco dos modelos.
@@ -1139,6 +1237,8 @@ app.whenReady().then(async () => {
   // Nada de câmera, microfone, notificações ou localização: o Frames não usa.
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, ok) => ok(false))
   await win.loadFile(indexHtml)
+  writeLog(`Frames ${app.getVersion()} aberto (motor ${ENGINE_TAG})`)
+  checkUpdates().catch(err => writeLog(`Atualização: ${err.message}`))
 })
 
 app.on('window-all-closed', () => app.quit())

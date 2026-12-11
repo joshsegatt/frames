@@ -2105,3 +2105,43 @@ input[type='range']::-webkit-slider-thumb {
   vertical-align: middle;
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.15);
 }
+
+/* Atualização do app na barra de cima: baixando (texto) ou pronta (botão). */
+.app > .top .update,
+.app > .top .update-note {
+  margin-left: auto;
+}
+.app > .top .update + .reading,
+.app > .top .update-note + .reading {
+  margin-left: 0;
+}
+.update-note {
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.btn.update svg {
+  color: var(--accent);
+}
+
+/* Primeira instalação: o passo em andamento e quanto já foi. */
+.install-step {
+  display: grid;
+  gap: 10px;
+  width: min(420px, 80%);
+  margin-top: 8px;
+}
+.install-step b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.install-step .bar {
+  position: static;
+}
+
+/* Tela de erro do motor: tentar de novo e copiar o diagnóstico lado a lado. */
+.notice-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}

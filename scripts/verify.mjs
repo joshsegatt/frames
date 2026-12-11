@@ -1,6 +1,7 @@
 // Prova de tela: abre o app de verdade, gera imagens e salva prints em .verify/.
 // Uso: npm run verify   (dirige o Electron pelo protocolo de depuração do Chrome, sem dependência extra)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { enginePaths, framesHome } from '../src/engine/install.mjs'
 import { launch, sleep } from './cdp.mjs'
@@ -256,6 +257,14 @@ try {
   await waitFor('tela de Ajustes', '!!document.querySelector(".settings .modes")', 10)
   console.log('ajustes:', await js('document.querySelector(".settings > header span").innerText'), '|', await js(memoryText))
   await shot('27-ajustes')
+  // Copiar diagnóstico: versões, placa e log, sem o nome do usuário do Windows (nada é enviado).
+  const diag = await js('window.api.diagnostics()')
+  const user = path.basename(os.homedir())
+  await js(`[...document.querySelectorAll('.settings .btn')].find(b => b.innerText.includes('Copiar diagnóstico')).click()`)
+  await waitFor('diagnóstico copiado', `[...document.querySelectorAll('.settings .btn')].some(b => b.innerText.includes('Diagnóstico copiado'))`, 10)
+  console.log('diagnóstico:', diag.split('\n').slice(0, 3).join(' | '), '| linhas:', diag.split('\n').length, '| nome do usuário no texto:', diag.toLowerCase().includes(user.toLowerCase()) ? 'SIM' : 'não')
+  if (!/^Frames \d/.test(diag) || diag.toLowerCase().includes(user.toLowerCase())) throw new Error('O diagnóstico deveria trazer as versões e nunca o nome do usuário.')
+  await shot('48-copiar-diagnostico')
   await js('[...document.querySelectorAll(".modes button")].find(b => b.innerText.startsWith("Economia")).click()')
   await waitFor('motor religado em Economia', `${memoryText}.startsWith("Em uso agora: Economia")`, 600)
   console.log('depois de escolher Economia:', await js(memoryText))

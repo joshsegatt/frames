@@ -17,6 +17,9 @@ App desktop (Electron) de geração de imagem e vídeo. Código aberto, GPL-3.0.
 - **Modelos atuais na aba Imagem** (`src/engine/image.mjs`): o pedido sai de um fluxo pronto do motor (lista curada `IMAGE_TEMPLATES`), trocando só texto, tamanho, lote, seed e imagem de entrada. Vídeo segue o mesmo molde (`video.mjs`).
 - **Modo App** (`src/engine/app.mjs`): qualquer fluxo pronto vira controles simples (descrição, evitar, imagens de entrada, formato, duração, seed) nas abas Imagem/Vídeo; os nós ficam a um clique ("Ver nós"). Fluxo cujo resultado o modo simples ainda não mostra (áudio, 3D, texto) ou que recebe vídeo abre direto nos nós, com o motivo. A galeria agrupa por objetivo (`objective`) e mostra se cabe na placa (`src/renderer/fit.ts`).
 - **Extensões** (`src/engine/extensions.mjs`, lista em `extensions.json`): só as da lista curada, cada uma num commit revisado e com impressão digital (sha256 do código) calculada pelo Frames. O motor sempre liga com `--disable-all-custom-nodes` e libera só as ligadas cuja impressão bate. Bibliotecas instaladas com PyTorch/ROCm/AMD/NVIDIA/numpy travados; foto das bibliotecas (`data/extensions/base.txt`) para remover voltando ao que era; modo seguro tenta sem a última e sem nenhuma. Não usa o ComfyUI-Manager (ele instala qualquer biblioteca no Python do motor). Extensão nova na lista: revisar o código do commit, rodar `packDigest` nele e conferir as dependências.
+- **Primeira abertura** (`checkSetup`/`preflight` em `install.mjs`): antes de baixar, confere espaço (`NEED_GB`) e placa (NVIDIA, ou AMD RX 7000/9000). Falta de espaço para; placa sem suporte deixa "Instalar mesmo assim". A instalação mostra 4 passos.
+- **Diagnóstico** (`src/engine/diagnostics.mjs`): log local em `<FRAMES_HOME>/data/logs/frames.log` (1 MB + `.1`), com os erros de todo `handle`. "Copiar diagnóstico" em Ajustes tira a pasta e o nome do usuário; nada é enviado.
+- **Atualização automática** (`electron-updater`, só no app instalado): lê as versões **publicadas** do GitHub (`build.publish`), baixa em segundo plano e instala ao reiniciar. Rascunho não chega a ninguém. Os dados ficam em `FRAMES_HOME`, fora da pasta do app.
 - **Modo de memória** (`memoryMode`/`memoryArgs` em `run.mjs`): Automático, Economia (pesos fp8) ou Máxima qualidade; guardado em `<FRAMES_HOME>/data/frames-settings.json` com a VRAM vista por último. Trocar o modo religa o motor.
 
 ## Comandos
@@ -25,7 +28,8 @@ App desktop (Electron) de geração de imagem e vídeo. Código aberto, GPL-3.0.
 - `npm run engine:install`: instala o motor (pode rodar de novo; retoma do que faltou).
 - `npm test` e `npm run typecheck`: checks do projeto.
 - `npm run icons`: gera `build/icon.ico`, `build/icon.png` e a marca a partir de `brand/*.svg`.
-- `npm run dist`: gera o instalador do Windows em `release/` (NSIS, sem assinatura digital).
+- `npm run dist`: gera o instalador do Windows em `release/` (NSIS, sem assinatura digital); não publica nada.
+- `npm run release`: da main limpa e igual ao GitHub, gera o instalador e cria a versão no GitHub **como rascunho** (`--dry` só confere). Suba a versão antes: `npm version 0.2.0 --no-git-tag-version`, commit e push. Publicar o rascunho é decisão do dono, depois de testar o instalador.
 - `npm run verify`: abre o app real, gera imagens e salva prints em `.verify/`. Mudança visual só está pronta com esses prints.
 - `npm run verify:ext`: prova das extensões no app real (instala a KJNodes, executa um nó, desliga, liga e remove conferindo as bibliotecas). Mexe no motor de verdade.
 - `npm run bench`: mede a leveza do editor de nós com um fluxo de 315 nós (abrir, arrastar, zoom, digitar e arrastar enquanto gera). Rodar antes e depois de mexer no editor; travada ou lentidão é bug.
