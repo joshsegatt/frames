@@ -1036,7 +1036,7 @@ h2 {
   color: var(--text-3);
 }
 .field small.warn {
-  color: #f0b36b;
+  color: color-mix(in srgb, var(--accent) 55%, var(--text));
 }
 
 .field select,
