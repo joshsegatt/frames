@@ -3,19 +3,24 @@ import {
   Background,
   BackgroundVariant,
   Handle,
+  NodeResizer,
   Position,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   useEdgesState,
+  useNodeConnections,
   useNodesState,
   useReactFlow,
   type Connection,
   type Edge,
+  type EdgeChangeset,
   type Node,
+  type NodeChangeset,
   type NodeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/base.css'
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { txt2img } from '../../engine/client.mjs'
 import type { Entry } from '../frames'
 import {
@@ -32,13 +37,17 @@ import {
   type InputDef,
   type NodeDef,
 } from './graph.mjs'
-import { importFlow, readFlowFile, toFramesFile, type Imported } from './import.mjs'
+import { importFlow, readFlowFile, toFramesFile, type FlowGroup, type Imported } from './import.mjs'
 import { Galaxy } from '../Galaxy'
 import './flow.css'
 
 type Status = 'running' | 'done' | 'error'
-type FData = { type: string; values: Record<string, unknown>; status?: Status; error?: string; images?: string[] }
+// ms: tempo da última execução; cached: veio pronto de uma execução anterior.
+type FData = { type: string; values: Record<string, unknown>; status?: Status; error?: string; images?: string[]; ms?: number; cached?: boolean }
 type FNode = Node<FData, 'frames'>
+type GData = { title: string; color: string }
+type GNode = Node<GData, 'fgroup'>
+type AnyNode = FNode | GNode
 
 const STORE = 'frames.flow.v2'
 const UNTITLED = 'Sem título'
@@ -127,14 +136,18 @@ const label = (name: string) => LABELS[name] ?? name.split('.').pop()!.replace(/
 // O Electron prefixa os erros do processo principal; o usuário só precisa da mensagem.
 const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
+
+// Dentro de um nó: catálogo, mudança de campo e execução até ele. Estável: nós não redesenham quando o fluxo muda em outro lugar.
 const Ctx = createContext<{
   catalog: Catalog
   setValue: (id: string, name: string, value: unknown) => void
-  busy: boolean
-  linked: Map<string, Set<string>>
+  runTo: (id: string) => void
+  setGroup: (id: string, patch: Partial<GData>) => void
+  commit: () => void
 }>(null!)
 
-const NONE = new Set<string>()
+// Cores de grupo: tons apagados que não brigam com o laranja do sistema.
+const GROUP_COLORS = ['#8a8a94', '#5e8fb8', '#6fa77a', '#c08a52', '#b87a9e', '#a89a5e']
 
 function RawField({ value, onSet, ...rest }: { value: unknown; onSet: (v: unknown) => void; className: string; disabled: boolean; 'aria-label': string }) {
   // Valor de um campo especial do motor (curva, recorte...), editado como texto JSON.
@@ -159,7 +172,7 @@ function RawField({ value, onSet, ...rest }: { value: unknown; onSet: (v: unknow
 }
 
 /** Campo de imagem: lista do que está na pasta de entrada, miniatura e botão para escolher uma imagem do computador. */
-function ImageField({ value, options, onSet, busy }: { value: string; options: string[]; onSet: (v: string) => void; busy: boolean }) {
+function ImageField({ value, options, onSet }: { value: string; options: string[]; onSet: (v: string) => void }) {
   const [broken, setBroken] = useState(false)
   const [err, setErr] = useState('')
   useEffect(() => setBroken(false), [value])
@@ -180,7 +193,7 @@ function ImageField({ value, options, onSet, busy }: { value: string; options: s
         <p className="fnode-image-missing">{value ? `"${value}" não está no computador. Escolha uma imagem sua.` : 'Escolha uma imagem.'}</p>
       )}
       <div className="fnode-image-row">
-        <select className="nodrag nowheel" disabled={busy} value={value} onChange={e => onSet(e.target.value)} aria-label="Imagem">
+        <select className="nodrag nowheel" value={value} onChange={e => onSet(e.target.value)} aria-label="Imagem">
           {!options.includes(value) && <option value={value}>{value || 'Nenhuma'}</option>}
           {options.map(o => (
             <option key={o} value={o}>{o}</option>
@@ -188,7 +201,7 @@ function ImageField({ value, options, onSet, busy }: { value: string; options: s
         </select>
         <label className="btn small file nodrag">
           Escolher
-          <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy} onChange={e => pick(e.target.files?.[0])} />
+          <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e => pick(e.target.files?.[0])} />
         </label>
       </div>
       {err && <small className="fnode-image-error">{err}</small>}
@@ -197,12 +210,12 @@ function ImageField({ value, options, onSet, busy }: { value: string; options: s
 }
 
 function Widget({ id, input, value }: { id: string; input: InputDef; value: unknown }) {
-  const { setValue, busy } = useContext(Ctx)
+  const { setValue } = useContext(Ctx)
   const w = input.widget!
   const set = (v: unknown) => setValue(id, input.name, v)
-  const common = { className: 'nodrag nowheel', disabled: busy, 'aria-label': label(input.name) }
+  const common = { className: 'nodrag nowheel', 'aria-label': label(input.name) }
   const v = value ?? w.default
-  if (w.kind === 'combo' && w.upload === 'image') return <ImageField value={String(v ?? '')} options={w.options ?? []} onSet={set} busy={busy} />
+  if (w.kind === 'combo' && w.upload === 'image') return <ImageField value={String(v ?? '')} options={w.options ?? []} onSet={set} />
   if (w.kind === 'combo') {
     const options = w.options ?? []
     return (
@@ -216,7 +229,7 @@ function Widget({ id, input, value }: { id: string; input: InputDef; value: unkn
   }
   if (w.kind === 'bool') return <input {...common} type="checkbox" checked={!!v} onChange={e => set(e.target.checked)} />
   if (w.kind === 'color') return <input {...common} type="color" value={String(v ?? '#000000')} onChange={e => set(e.target.value)} />
-  if (w.kind === 'raw') return <RawField {...common} value={v} onSet={set} />
+  if (w.kind === 'raw') return <RawField {...common} disabled={false} value={v} onSet={set} />
   if (w.kind === 'text') {
     return w.multiline ? (
       <textarea {...common} rows={3} value={String(v ?? '')} onChange={e => set(e.target.value)} />
@@ -237,8 +250,18 @@ function Widget({ id, input, value }: { id: string; input: InputDef; value: unkn
   )
 }
 
-function FramesNode({ id, data, selected }: NodeProps<FNode>) {
-  const { catalog, linked } = useContext(Ctx)
+/** Tempo de um nó na última execução: "0,4 s", "12 s" ou "1 min 5 s". */
+const duration = (ms: number) => {
+  if (ms < 10_000) return `${(ms / 1000).toFixed(1).replace('.', ',')} s`
+  const s = Math.round(ms / 1000)
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`
+}
+
+const FramesNode = memo(function FramesNode({ id, data, selected }: NodeProps<FNode>) {
+  const { catalog, runTo } = useContext(Ctx)
+  // Só as ligações deste nó: ligar ou desligar outro nó não redesenha este.
+  const conns = useNodeConnections({ handleType: 'target' })
+  const connected = useMemo(() => new Set(conns.map(c => (c.targetHandle ?? '').slice(2))), [conns])
   const def = catalog[data.type]
   if (!def) {
     return (
@@ -248,7 +271,6 @@ function FramesNode({ id, data, selected }: NodeProps<FNode>) {
       </div>
     )
   }
-  const connected = linked.get(id) ?? NONE
   const inputs = activeInputs(def.inputs, data.values, connected)
   const links = inputs.filter(i => i.link)
   const widgets = inputs.filter(i => i.widget)
@@ -257,6 +279,11 @@ function FramesNode({ id, data, selected }: NodeProps<FNode>) {
       <header title={def.description || undefined}>
         <span>{title(def)}</span>
         {data.status === 'running' && <i className="fnode-run" aria-label="Executando" />}
+        <button className="fnode-play nodrag" onClick={() => runTo(id)} title="Executar até aqui" aria-label={`Executar até ${title(def)}`}>
+          <svg width="12" height="12" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M6.5 4.5v11l9-5.5z" fill="currentColor" />
+          </svg>
+        </button>
       </header>
       {(links.length > 0 || def.outputs.length > 0) && (
         <div className="fnode-io">
@@ -308,30 +335,62 @@ function FramesNode({ id, data, selected }: NodeProps<FNode>) {
         <p className="fnode-msg">A imagem aparece aqui depois de executar.</p>
       ) : null}
       {data.status === 'error' && data.error && <p className="fnode-msg error">{data.error}</p>}
+      {(data.cached || data.ms !== undefined) && (
+        <p className="fnode-time" data-cached={data.cached || undefined}>
+          {data.cached ? 'Reaproveitado da execução anterior' : duration(data.ms!)}
+        </p>
+      )}
     </div>
   )
-}
+})
 
-const nodeTypes = { frames: FramesNode }
+/** Grupo: arrasta pelo título (e leva os nós de dentro), redimensiona pelos cantos quando selecionado. */
+const GroupNode = memo(function GroupNode({ id, data, selected }: NodeProps<GNode>) {
+  const { setGroup, commit } = useContext(Ctx)
+  const next = GROUP_COLORS[(GROUP_COLORS.indexOf(data.color) + 1) % GROUP_COLORS.length]
+  return (
+    <div className="fgroup" style={{ '--g': data.color } as CSSProperties} data-selected={selected || undefined}>
+      <NodeResizer isVisible={selected} minWidth={180} minHeight={90} onResizeStart={commit} lineClassName="fgroup-line" handleClassName="fgroup-handle" />
+      <header className="fgroup-header">
+        <input className="nodrag" value={data.title} onChange={e => setGroup(id, { title: e.target.value.slice(0, 60) })} aria-label="Nome do grupo" spellCheck={false} />
+        <button className="fgroup-color nodrag" style={{ '--n': next } as CSSProperties} onClick={() => setGroup(id, { color: next })} title="Trocar cor" aria-label="Trocar cor do grupo" />
+      </header>
+    </div>
+  )
+})
 
+const nodeTypes = { frames: FramesNode, fgroup: GroupNode }
+
+const isFrames = (n: AnyNode): n is FNode => n.type === 'frames'
 const toNodes = (list: FlowNode[]): FNode[] => list.map(n => ({ id: n.id, type: 'frames', position: n.position, data: { type: n.type, values: n.values } }))
-const outType = (catalog: Catalog, nodes: { id: string; data: FData }[], e: { source: string | null; sourceHandle?: string | null }) => {
+const toGroups = (list: FlowGroup[]): GNode[] =>
+  // zIndex bem baixo: mesmo selecionado (o React Flow sobe 1000), o grupo fica atrás dos nós.
+  list.map(g => ({ id: g.id, type: 'fgroup', position: { x: g.x, y: g.y }, width: g.w, height: g.h, zIndex: -1001, dragHandle: '.fgroup-header', data: { title: g.title, color: g.color } }))
+const outType = (catalog: Catalog, nodes: AnyNode[], e: { source: string | null; sourceHandle?: string | null }) => {
   const src = nodes.find(n => n.id === e.source)
-  return (src && catalog[src.data.type]?.outputs[Number((e.sourceHandle ?? 'o0').slice(1))]?.type) ?? ''
+  return (src && isFrames(src) && catalog[src.data.type]?.outputs[Number((e.sourceHandle ?? 'o0').slice(1))]?.type) || ''
 }
-const styled = (catalog: Catalog, nodes: FNode[], edges: FlowEdge[]): Edge[] => edges.map(e => ({ ...e, style: { stroke: color(outType(catalog, nodes, e)) } }))
-const plainNodes = (nodes: FNode[]): FlowNode[] => nodes.map(n => ({ id: n.id, type: n.data.type, position: n.position, values: n.data.values }))
+const styled = (catalog: Catalog, nodes: AnyNode[], edges: FlowEdge[]): Edge[] => edges.map(e => ({ ...e, style: { stroke: color(outType(catalog, nodes, e)) } }))
+const plainNodes = (nodes: AnyNode[]): FlowNode[] => nodes.filter(isFrames).map(n => ({ id: n.id, type: n.data.type, position: n.position, values: n.data.values }))
+const plainGroups = (nodes: AnyNode[]): FlowGroup[] =>
+  nodes
+    .filter((n): n is GNode => n.type === 'fgroup')
+    .map(g => ({ id: g.id, title: g.data.title, color: g.data.color, x: g.position.x, y: g.position.y, w: g.measured?.width ?? g.width ?? 300, h: g.measured?.height ?? g.height ?? 200 }))
 const plainEdges = (edges: Edge[]): FlowEdge[] =>
   edges.map(e => ({ id: e.id, source: e.source, sourceHandle: e.sourceHandle ?? 'o0', target: e.target, targetHandle: e.targetHandle ?? '' }))
 
+/** Caixa de um nó já medido (largura padrão enquanto não mede). */
+const boxOf = (n: AnyNode) => ({ x: n.position.x, y: n.position.y, w: n.measured?.width ?? n.width ?? 300, h: n.measured?.height ?? n.height ?? 120 })
+
 function defaultFlow(catalog: Catalog, models: string[]) {
-  return fromPrompt(txt2img({ ckpt: models[0] ?? '', prompt: 'a lighthouse on a cliff at sunset, crashing waves, cinematic photo', negative: 'blurry, low quality', seed: 42 }), catalog)
+  const graph = fromPrompt(txt2img({ ckpt: models[0] ?? '', prompt: 'a lighthouse on a cliff at sunset, crashing waves, cinematic photo', negative: 'blurry, low quality', seed: 42 }), catalog)
+  return { ...graph, groups: [] as FlowGroup[] }
 }
 
-function loadFlow(catalog: Catalog, models: string[]): { nodes: FlowNode[]; edges: FlowEdge[]; name: string } {
+function loadFlow(catalog: Catalog, models: string[]): { nodes: FlowNode[]; edges: FlowEdge[]; groups: FlowGroup[]; name: string } {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) ?? 'null')
-    if (saved?.nodes?.length) return { nodes: saved.nodes, edges: saved.edges ?? [], name: saved.name ?? UNTITLED }
+    if (saved?.nodes?.length) return { nodes: saved.nodes, edges: saved.edges ?? [], groups: saved.groups ?? [], name: saved.name ?? UNTITLED }
   } catch {
     // fluxo salvo corrompido: começa do fluxo padrão
   }
@@ -402,18 +461,29 @@ function Icon({ d }: { d: string }) {
 
 type Incoming = { key: number; name: string; json: unknown } | null
 type EditorProps = { catalog: Catalog; models: string[]; onSaved: (entries: Entry[]) => void; incoming: Incoming; onIncomingDone: () => void }
+type Run = { id: string; label: string; state: 'waiting' | 'running' | 'done' | 'error' | 'canceled'; progress?: { done: number; total: number }; text?: string }
+type Snapshot = { nodes: AnyNode[]; edges: Edge[] }
+
+// Nó de saída temporário para "Executar até aqui" num nó que não é de saída.
+const UNTIL = 'frames_ate_aqui'
+const HISTORY = 100
 
 function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorProps) {
   const initial = useMemo(() => loadFlow(catalog, models), [catalog, models])
-  const [nodes, setNodes, onNodesChange] = useNodesState<FNode>(toNodes(initial.nodes))
+  const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>([...toGroups(initial.groups), ...toNodes(initial.nodes)])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(styled(catalog, toNodes(initial.nodes), initial.edges))
   const [name, setName] = useState(initial.name)
   const [palette, setPalette] = useState<{ x: number; y: number } | null>(null)
-  const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
+  const [runs, setRuns] = useState<Run[]>([])
   const [note, setNote] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null)
   const flow = useReactFlow()
+  const wrap = useRef<HTMLDivElement>(null)
+
+  // Estado atual sempre à mão para atalhos e desfazer, sem recriar funções a cada mudança.
+  const now = useRef({ nodes, edges })
+  now.current = { nodes, edges }
+
   // Enquadra só quando os nós esperados já existem no React Flow e foram medidos (antes disso não têm largura).
   const fitWhenMeasured = (ids: string[], tries = 0) => {
     const ns = flow.getNodes()
@@ -421,53 +491,118 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
     if (ready || tries > 60) flow.fitView({ padding: FIT_PADDING, duration: tries ? 300 : 0 })
     else requestAnimationFrame(() => fitWhenMeasured(ids, tries + 1))
   }
-  useEffect(() => fitWhenMeasured(initial.nodes.map(n => n.id)), []) // eslint-disable-line react-hooks/exhaustive-deps
-  const wrap = useRef<HTMLDivElement>(null)
+  useEffect(() => fitWhenMeasured([...initial.groups.map(g => g.id), ...initial.nodes.map(n => n.id)]), []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Guarda o fluxo a cada mudança (posições, valores, ligações e nome).
+  // Guarda o fluxo a cada mudança (posições, valores, ligações, grupos e nome).
   useEffect(() => {
-    const t = setTimeout(() => localStorage.setItem(STORE, JSON.stringify({ name, nodes: plainNodes(nodes), edges: plainEdges(edges) })), 400)
+    const t = setTimeout(() => localStorage.setItem(STORE, JSON.stringify({ name, nodes: plainNodes(nodes), edges: plainEdges(edges), groups: plainGroups(nodes) })), 400)
     return () => clearTimeout(t)
   }, [nodes, edges, name])
 
-  useEffect(() => {
-    const off = [
-      window.api.onProgress(setProgress),
-      window.api.onNode(id => setNodes(list => list.map(n => ({ ...n, data: { ...n.data, status: n.id === id ? 'running' : n.data.status === 'running' ? 'done' : n.data.status } })))),
-    ]
-    return () => off.forEach(fn => fn())
-  }, [setNodes])
-
-  const linked = useMemo(() => {
-    const map = new Map<string, Set<string>>()
-    for (const e of edges) {
-      if (!map.has(e.target)) map.set(e.target, new Set())
-      map.get(e.target)!.add((e.targetHandle ?? '').slice(2))
+  // Desfazer e refazer: foto do fluxo antes de cada mudança. Mudanças seguidas no mesmo campo viram uma só.
+  const past = useRef<Snapshot[]>([])
+  const future = useRef<Snapshot[]>([])
+  const lastCommit = useRef({ at: 0, key: '' })
+  const commit = useCallback((key = '') => {
+    const t = Date.now()
+    const same = key && key === lastCommit.current.key && t - lastCommit.current.at < 1500
+    // Uma ação só pode gerar vários avisos seguidos (Delete apaga nós e ligações): conta como uma.
+    if (!same && t - lastCommit.current.at > 40) {
+      past.current.push(now.current)
+      if (past.current.length > HISTORY) past.current.shift()
+      future.current = []
     }
-    return map
-  }, [edges])
+    lastCommit.current = { at: t, key }
+  }, [])
+  const travel = (from: typeof past, to: typeof past) => {
+    const snap = from.current.pop()
+    if (!snap) return
+    to.current.push(now.current)
+    // Desfazer mexe na edição, não no que a execução mostrou: status, imagens e tempos ficam como estão.
+    const live = new Map(now.current.nodes.map(n => [n.id, n]))
+    setNodes(
+      snap.nodes.map(n => {
+        const cur = live.get(n.id)
+        if (!isFrames(n) || !cur || !isFrames(cur)) return n
+        const { status, error, images, ms, cached } = cur.data
+        return { ...n, data: { ...n.data, status, error, images, ms, cached } }
+      }),
+    )
+    setEdges(snap.edges)
+    lastCommit.current = { at: 0, key: '' }
+  }
+  const undo = () => travel(past, future)
+  const redo = () => travel(future, past)
+
+  const changeNodes = (changes: NodeChangeset<AnyNode>) => {
+    if (changes.toArray().some(c => c.type === 'remove')) commit()
+    onNodesChange(changes)
+  }
+  const changeEdges = (changes: EdgeChangeset<Edge>) => {
+    if (changes.toArray().some(c => c.type === 'remove')) commit()
+    onEdgesChange(changes)
+  }
+
+  // Grupos levam junto os nós que estão dentro deles quando arrastados.
+  const carry = useRef<{ id: string; from: { x: number; y: number }; nodes: { id: string; x: number; y: number }[] }[]>([])
+  const onNodeDragStart = (_e: unknown, _n: AnyNode, dragged: AnyNode[]) => {
+    commit()
+    const moving = new Set(dragged.map(n => n.id))
+    carry.current = dragged
+      .filter(n => n.type === 'fgroup')
+      .map(g => {
+        const b = boxOf(g)
+        const inside = now.current.nodes.filter(n => {
+          if (!isFrames(n) || moving.has(n.id)) return false
+          const c = boxOf(n)
+          return c.x >= b.x && c.y >= b.y && c.x + c.w / 2 <= b.x + b.w && c.y + 20 <= b.y + b.h
+        })
+        return { id: g.id, from: { ...g.position }, nodes: inside.map(n => ({ id: n.id, ...n.position })) }
+      })
+  }
+  const onNodeDrag = (_e: unknown, _n: AnyNode, dragged: AnyNode[]) => {
+    if (!carry.current.length) return
+    const moves = new Map<string, { x: number; y: number }>()
+    for (const c of carry.current) {
+      const g = dragged.find(n => n.id === c.id)
+      if (!g) continue
+      const dx = g.position.x - c.from.x
+      const dy = g.position.y - c.from.y
+      for (const n of c.nodes) moves.set(n.id, { x: n.x + dx, y: n.y + dy })
+    }
+    setNodes(list => list.map(n => (moves.has(n.id) ? { ...n, position: moves.get(n.id)! } : n)))
+  }
 
   const ctx = useMemo(
     () => ({
       catalog,
-      busy,
-      linked,
-      setValue: (id: string, field: string, value: unknown) =>
-        setNodes(list => list.map(n => (n.id === id ? { ...n, data: { ...n.data, values: { ...n.data.values, [field]: value } } } : n))),
+      commit,
+      setValue: (id: string, field: string, value: unknown) => {
+        commit(`${id}:${field}`)
+        setNodes(list => list.map(n => (n.id === id && isFrames(n) ? { ...n, data: { ...n.data, values: { ...n.data.values, [field]: value } } } : n)))
+      },
+      setGroup: (id: string, patch: Partial<GData>) => {
+        commit(`${id}:grupo`)
+        setNodes(list => list.map(n => (n.id === id && n.type === 'fgroup' ? { ...n, data: { ...n.data, ...patch } } : n)))
+      },
+      runTo: (id: string) => runRef.current(id),
     }),
-    [catalog, busy, linked, setNodes],
+    [catalog, commit, setNodes],
   )
 
   const isValidConnection = (c: Connection | Edge) => {
     const dst = nodes.find(n => n.id === c.target)
-    const def = dst && catalog[dst.data.type]
-    const inp = def && activeInputs(def.inputs, dst.data.values, linked.get(dst.id) ?? NONE).find(i => `i:${i.name}` === c.targetHandle)
+    if (!dst || !isFrames(dst)) return false
+    const def = catalog[dst.data.type]
+    const linkedHere = new Set(edges.filter(e => e.target === dst.id).map(e => (e.targetHandle ?? '').slice(2)))
+    const inp = def && activeInputs(def.inputs, dst.data.values, linkedHere).find(i => `i:${i.name}` === c.targetHandle)
     const out = outType(catalog, nodes, c)
     const accepts = inp && inputType(inp)
     return c.source !== c.target && !!out && !!accepts && compatible(out, accepts)
   }
 
-  const onConnect = (c: Connection) =>
+  const onConnect = (c: Connection) => {
+    commit()
     // Cada entrada recebe uma ligação só: a nova substitui a antiga.
     setEdges(list =>
       addEdge(
@@ -475,6 +610,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
         list.filter(e => !(e.target === c.target && e.targetHandle === c.targetHandle)),
       ),
     )
+  }
 
   const openPalette = (clientX?: number, clientY?: number) => {
     const box = wrap.current!.getBoundingClientRect()
@@ -482,14 +618,77 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
   }
 
   const addNode = (def: NodeDef) => {
+    commit()
     const at = flow.screenToFlowPosition(palette ?? { x: 0, y: 0 })
     const id = `n${Date.now().toString(36)}`
     setNodes(list => [...list.map(n => ({ ...n, selected: false })), { id, type: 'frames', position: at, selected: true, data: { type: def.type, values: defaultValues(def) } }])
     setPalette(null)
   }
 
-  const show = (graph: { nodes: FlowNode[]; edges: FlowEdge[] }, flowName: string) => {
-    const next = toNodes(graph.nodes)
+  // Copiar, recortar, colar e duplicar (área de transferência do próprio editor; leva as ligações entre os nós copiados).
+  const clip = useRef<Snapshot | null>(null)
+  const pointer = useRef<{ x: number; y: number } | null>(null)
+  const copy = () => {
+    const picked = now.current.nodes.filter(n => n.selected)
+    if (!picked.length) return false
+    const ids = new Set(picked.map(n => n.id))
+    clip.current = { nodes: picked, edges: now.current.edges.filter(e => ids.has(e.source) && ids.has(e.target)) }
+    return true
+  }
+  const paste = (offset?: { x: number; y: number }) => {
+    const c = clip.current
+    if (!c?.nodes.length) return
+    commit()
+    // Onde colar: onde está o mouse; sem mouse no editor, um pouco abaixo e à direita do original.
+    const minX = Math.min(...c.nodes.map(n => n.position.x))
+    const minY = Math.min(...c.nodes.map(n => n.position.y))
+    const at = offset ? { x: minX + offset.x, y: minY + offset.y } : pointer.current ? flow.screenToFlowPosition(pointer.current) : { x: minX + 40, y: minY + 40 }
+    const tag = Date.now().toString(36)
+    const rename = new Map(c.nodes.map((n, i) => [n.id, `${n.type === 'fgroup' ? 'g' : 'n'}${tag}${i}`]))
+    const fresh = c.nodes.map(n => ({
+      ...n,
+      id: rename.get(n.id)!,
+      position: { x: n.position.x - minX + at.x, y: n.position.y - minY + at.y },
+      selected: true,
+      ...(isFrames(n) ? { data: { ...n.data, status: undefined, error: undefined, images: undefined, ms: undefined, cached: undefined } } : {}),
+    })) as AnyNode[]
+    const links = c.edges.map(e => {
+      const source = rename.get(e.source)!
+      const target = rename.get(e.target)!
+      return { ...e, id: `${source}:${e.sourceHandle}-${target}:${e.targetHandle}`, source, target, selected: false }
+    })
+    // Grupos ficam atrás dos nós: entram no começo da lista.
+    setNodes(list => [...fresh.filter(n => n.type === 'fgroup'), ...list.map(n => ({ ...n, selected: false })), ...fresh.filter(isFrames)])
+    setEdges(list => [...list, ...links])
+  }
+  const removeSelected = () => {
+    const gone = new Set(now.current.nodes.filter(n => n.selected).map(n => n.id))
+    if (!gone.size) return
+    commit()
+    setNodes(list => list.filter(n => !gone.has(n.id)))
+    setEdges(list => list.filter(e => !gone.has(e.source) && !gone.has(e.target)))
+  }
+
+  const groupSelected = () => {
+    const picked = now.current.nodes.filter(n => n.selected && isFrames(n))
+    if (!picked.length) return
+    commit()
+    const boxes = picked.map(boxOf)
+    const x = Math.min(...boxes.map(b => b.x)) - 24
+    const y = Math.min(...boxes.map(b => b.y)) - 56
+    const w = Math.max(...boxes.map(b => b.x + b.w)) - x + 24
+    const h = Math.max(...boxes.map(b => b.y + b.h)) - y + 24
+    const [group] = toGroups([{ id: `g${Date.now().toString(36)}`, title: 'Grupo', color: GROUP_COLORS[1], x, y, w, h }])
+    setNodes(list => [{ ...group, selected: true }, ...list.map(n => ({ ...n, selected: false }))])
+  }
+
+  // Cada fluxo aberto ganha um número: resultados de execuções de um fluxo anterior não caem nos nós deste.
+  const generation = useRef(0)
+  const runGeneration = useRef(new Map<string, number>())
+  const show = (graph: { nodes: FlowNode[]; edges: FlowEdge[]; groups: FlowGroup[] }, flowName: string) => {
+    commit()
+    generation.current++
+    const next = [...toGroups(graph.groups), ...toNodes(graph.nodes)]
     setNodes(next)
     setEdges(styled(catalog, next, graph.edges))
     setName(flowName)
@@ -540,7 +739,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
 
   const saveFile = async () => {
     try {
-      const saved = await window.api.saveFlow(name === UNTITLED ? 'Fluxo' : name, toFramesFile(name, plainNodes(nodes), plainEdges(edges)))
+      const saved = await window.api.saveFlow(name === UNTITLED ? 'Fluxo' : name, toFramesFile(name, plainNodes(nodes), plainEdges(edges), plainGroups(nodes)))
       if (saved) {
         setName(saved)
         setNote({ kind: 'ok', text: `Salvo como ${saved}.frames` })
@@ -550,48 +749,135 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
     }
   }
 
-  async function run() {
+  // Muda só os nós que mudam de fato: os outros mantêm o mesmo objeto e não redesenham.
+  const patchNodes = useCallback(
+    (fn: (n: FNode) => Partial<FData> | null) =>
+      setNodes(list => {
+        let changed = false
+        const next = list.map((n): AnyNode => {
+          if (!isFrames(n)) return n
+          const patch = fn(n)
+          if (!patch) return n
+          changed = true
+          return { ...n, data: { ...n.data, ...patch } }
+        })
+        return changed ? next : list // nada mudou: mesma lista, o React Flow não reprocessa
+      }),
+    [setNodes],
+  )
+
+  // Andamento das execuções: posição na fila, nó em execução, tempo de cada nó e o que veio reaproveitado.
+  useEffect(
+    () =>
+      window.api.onFlow(ev => {
+        // Execução de um fluxo que já não está aberto: só a fila se atualiza, os nós não.
+        const current = runGeneration.current.get(ev.run) === generation.current
+        if (ev.type === 'start') setRuns(list => list.map(r => (r.id === ev.run ? { ...r, state: 'running' } : r)))
+        else if (ev.type === 'progress') setRuns(list => list.map(r => (r.id === ev.run ? { ...r, progress: { done: ev.done, total: ev.total } } : r)))
+        else if (!current) return
+        else if (ev.type === 'node') patchNodes(n => (n.id === ev.node ? { status: 'running' } : n.data.status === 'running' ? { status: 'done' } : null))
+        else if (ev.type === 'stopped') patchNodes(n => (n.data.status === 'running' ? { status: undefined } : null))
+        else if (ev.type === 'time') patchNodes(n => (n.id === ev.node ? { ms: ev.ms, cached: false } : null))
+        else if (ev.type === 'cached') {
+          const hit = new Set(ev.nodes)
+          patchNodes(n => (hit.has(n.id) ? { cached: true, ms: undefined, status: 'done' } : null))
+        }
+      }),
+    [patchNodes],
+  )
+
+  // Executar: entra na fila do motor; dá para continuar editando e executar de novo enquanto roda.
+  const counter = useRef(0)
+  async function run(target?: string) {
     const { prompt, errors } = toPrompt(plainNodes(nodes), plainEdges(edges), catalog)
-    const mark = (errs: Record<string, string>) =>
-      setNodes(list => list.map(n => ({ ...n, data: { ...n.data, status: errs[n.id] ? 'error' : undefined, error: errs[n.id] } })))
-    if (Object.keys(errors).length) {
-      mark(errors)
-      setNote({ kind: 'error', text: errors[''] ?? 'Há nós com entradas faltando. Eles estão marcados em vermelho.' })
+    // Até um nó: só importam os erros do que esse nó precisa.
+    const needed = target ? ancestors(target, edges) : null
+    const relevant = Object.fromEntries(Object.entries(errors).filter(([id]) => !needed || needed.has(id)))
+    patchNodes(n => (relevant[n.id] ? { status: 'error', error: relevant[n.id] } : n.data.status === 'error' ? { status: undefined, error: undefined } : null))
+    if (Object.keys(relevant).length) {
+      setNote({ kind: 'error', text: relevant[''] ?? 'Há nós com entradas faltando. Eles estão marcados em vermelho.' })
       return
     }
-    mark({})
-    setBusy(true)
+    let request: Record<string, unknown> = prompt
+    let targets: string[] | undefined
+    let label = name
+    if (target) {
+      const node = nodes.find(n => n.id === target)
+      const def = node && isFrames(node) ? catalog[node.data.type] : undefined
+      if (!def) return
+      label = `Até ${title(def)}`
+      const only = Object.fromEntries(Object.entries(prompt).filter(([id]) => needed!.has(id)))
+      if (def.outputNode) {
+        request = only
+        targets = [target]
+      } else {
+        // Nó que não é de saída: uma saída temporária ligada a ele faz o motor rodar só o caminho até ali.
+        const image = def.outputs.findIndex(o => o.type === 'IMAGE')
+        request = { ...only, [UNTIL]: image >= 0 ? { class_type: 'PreviewImage', inputs: { images: [target, image] } } : { class_type: 'PreviewAny', inputs: { source: [target, 0] } } }
+        targets = [UNTIL]
+      }
+    }
+    const id = `r${Date.now().toString(36)}${++counter.current}`
+    const gen = generation.current
+    runGeneration.current.set(id, gen)
+    // Ordem de chegada; das terminadas, só as 2 últimas continuam na lista.
+    setRuns(list => {
+      const keep = new Set(list.filter(r => r.state !== 'waiting' && r.state !== 'running').slice(-2).map(r => r.id))
+      return [...list.filter(r => r.state === 'waiting' || r.state === 'running' || keep.has(r.id)), { id, label, state: 'waiting' }]
+    })
     setNote(null)
-    setProgress(null)
+    const finish = (patch: Partial<Run>) => setRuns(list => list.map(r => (r.id === id ? { ...r, ...patch, progress: undefined } : r)))
     try {
-      const res = await window.api.runFlow(prompt)
+      const res = await window.api.runFlow(request, { run: id, targets })
+      const here = gen === generation.current
       if (!res.ok) {
-        mark(res.nodeErrors)
-        setNote({ kind: 'error', text: res.message })
+        const canceled = res.message === 'Geração cancelada.'
+        finish({ state: canceled ? 'canceled' : 'error', text: canceled ? 'Cancelado' : res.message })
+        if (!canceled && here) {
+          patchNodes(n => (res.nodeErrors[n.id] ? { status: 'error', error: res.nodeErrors[n.id] } : null))
+          setNote({ kind: 'error', text: res.message })
+        }
         return
       }
       const byNode: Record<string, string[]> = {}
-      for (const r of res.results) (byNode[r.node] ??= []).push(r.src)
-      setNodes(list => list.map(n => ({ ...n, data: { ...n.data, status: n.id in prompt ? 'done' : undefined, images: byNode[n.id] ?? n.data.images } })))
-      setNote({ kind: 'ok', text: `Pronto em ${res.seconds}s${res.saved.length ? ` · ${res.saved.length} ${res.saved.length === 1 ? 'imagem salva' : 'imagens salvas'} no histórico` : ''}` })
+      for (const r of res.results) (byNode[r.node === UNTIL ? target! : r.node] ??= []).push(r.src)
+      if (here) patchNodes(n => (n.id in request || byNode[n.id] ? { status: n.id in request ? 'done' : n.data.status, images: byNode[n.id] ?? n.data.images } : null))
+      finish({ state: 'done', text: `Pronto em ${res.seconds}s${res.saved.length ? ` · ${res.saved.length} no histórico` : ''}` })
       if (res.saved.length) onSaved(res.saved)
     } catch (err) {
-      setNote({ kind: 'error', text: message(err) })
+      finish({ state: 'error', text: message(err) })
     } finally {
-      setBusy(false)
-      setProgress(null)
+      runGeneration.current.delete(id)
     }
   }
+  const runRef = useRef(run)
+  runRef.current = run
 
-  // "/" abre a busca de nós; Ctrl+Enter executa; Ctrl+O abre; Ctrl+S salva.
+  const active = runs.filter(r => r.state === 'waiting' || r.state === 'running')
+  const selectAll = () => setNodes(list => list.map(n => (n.selected ? n : { ...n, selected: true })))
+
+  // Atalhos: Ctrl+Enter executa; Ctrl+Z/Y desfaz e refaz; Ctrl+C/X/V/D copia, recorta, cola e duplica;
+  // Ctrl+A seleciona tudo; Ctrl+G agrupa; Ctrl+O abre; Ctrl+S salva; "/" abre a busca de nós.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement).closest('input, textarea, select')
+      const typing = !!(e.target as HTMLElement).closest('input, textarea, select')
       const mod = e.ctrlKey || e.metaKey
-      if (mod && e.key === 'Enter' && !busy) run()
-      else if (mod && e.key.toLowerCase() === 'o' && !busy) openFile()
-      else if (mod && e.key.toLowerCase() === 's') saveFile()
-      else if (e.key === '/' && !typing && !palette) openPalette()
+      const k = e.key.toLowerCase()
+      if (mod && e.key === 'Enter') run()
+      else if (mod && k === 'o') openFile()
+      else if (mod && k === 's') saveFile()
+      else if (typing || palette) return // dentro de um campo, os atalhos de texto são do próprio campo
+      else if (mod && k === 'z' && !e.shiftKey) undo()
+      else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) redo()
+      else if (mod && (k === 'c' || k === 'x')) {
+        if (!copy()) return // nada selecionado: deixa copiar texto normalmente (ex.: o aviso de erro)
+        if (k === 'x') removeSelected()
+      }
+      else if (mod && k === 'v') paste()
+      else if (mod && k === 'd') copy() && paste({ x: 40, y: 40 })
+      else if (mod && k === 'a') selectAll()
+      else if (mod && k === 'g') groupSelected()
+      else if (e.key === '/') openPalette()
       else return
       e.preventDefault()
     }
@@ -604,11 +890,13 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
       <div
         className="flow"
         ref={wrap}
+        onMouseMove={e => (pointer.current = { x: e.clientX, y: e.clientY })}
+        onMouseLeave={() => (pointer.current = null)}
         onDoubleClick={e => {
           if ((e.target as HTMLElement).classList.contains('react-flow__pane')) openPalette(e.clientX, e.clientY)
         }}
         onDragOver={e => {
-          if (!e.dataTransfer.types.includes('Files') || busy) return
+          if (!e.dataTransfer.types.includes('Files')) return
           e.preventDefault()
           setDragging(true)
         }}
@@ -619,18 +907,24 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
           e.preventDefault()
           setDragging(false)
           const file = e.dataTransfer.files[0]
-          if (file && !busy) openBytes(file.name, new Uint8Array(await file.arrayBuffer()))
+          if (file) openBytes(file.name, new Uint8Array(await file.arrayBuffer()))
         }}
       >
         <ReactFlow
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
+          onNodesChange={changeNodes}
+          onEdgesChange={changeEdges}
           onConnect={onConnect}
+          onNodeDragStart={onNodeDragStart}
+          onNodeDrag={onNodeDrag}
           isValidConnection={isValidConnection}
           deleteKeyCode={['Delete', 'Backspace']}
+          // Shift ou Ctrl + arrastar no fundo desenha a seleção; Ctrl + clique soma à seleção.
+          selectionKeyCode={['Shift', 'Control', 'Meta']}
+          multiSelectionKeyCode={['Control', 'Meta']}
+          selectionMode={SelectionMode.Partial}
           zoomOnDoubleClick={false}
           minZoom={0.1}
           maxZoom={2}
@@ -641,7 +935,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
 
         <div className="flow-bar left">
           <input className="flow-name nodrag" value={name} onChange={e => setName(e.target.value.slice(0, 80))} aria-label="Nome do fluxo" spellCheck={false} />
-          <button className="btn" onClick={openFile} disabled={busy} title="Abrir (Ctrl+O)">
+          <button className="btn" onClick={openFile} title="Abrir (Ctrl+O)">
             <Icon d="M3 6a1.5 1.5 0 0 1 1.5-1.5H8L9.5 6h6A1.5 1.5 0 0 1 17 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z" />
             Abrir
           </button>
@@ -650,34 +944,76 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
             Salvar
           </button>
           <span className="flow-sep" />
-          <button className="btn" onClick={() => openPalette()} disabled={busy} title="Adicionar nó (/)">
+          <button className="btn icon" onClick={undo} title="Desfazer (Ctrl+Z)" aria-label="Desfazer">
+            <Icon d="M7.5 7.5H13a3.5 3.5 0 0 1 0 7h-2M7.5 7.5 10 5M7.5 7.5 10 10" />
+          </button>
+          <button className="btn icon" onClick={redo} title="Refazer (Ctrl+Y)" aria-label="Refazer">
+            <Icon d="M12.5 7.5H7a3.5 3.5 0 0 0 0 7h2M12.5 7.5 10 5M12.5 7.5 10 10" />
+          </button>
+          <button className="btn" onClick={() => openPalette()} title="Adicionar nó (/)">
             <Icon d="M10 4.5v11M4.5 10h11" />
             Adicionar nó
           </button>
           <button className="btn" onClick={() => flow.fitView({ padding: FIT_PADDING, duration: 400 })}>Ajustar à tela</button>
-          <button className="btn" onClick={resetFlow} disabled={busy}>Fluxo padrão</button>
+          <button className="btn" onClick={resetFlow}>Fluxo padrão</button>
         </div>
 
         <div className="flow-bar right">
-          {busy && <span className="flow-progress">{progress ? `${progress.done} / ${progress.total} passos` : 'Preparando'}</span>}
-          {busy ? (
-            <button className="btn" onClick={() => window.api.cancel('flow')}>Cancelar</button>
-          ) : (
-            <button className="btn primary" onClick={run} title="Executar (Ctrl+Enter)">
-              <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
-                <path d="M6.5 4.5v11l9-5.5z" fill="currentColor" />
-              </svg>
-              Executar
+          {active.length > 0 && (
+            <button className="btn" onClick={() => window.api.cancel('flow')} title="Cancela tudo o que está na fila do editor">
+              Cancelar tudo
             </button>
           )}
+          <button className="btn primary" onClick={() => run()} title="Executar (Ctrl+Enter). Dá para executar de novo enquanto roda: entra na fila.">
+            <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M6.5 4.5v11l9-5.5z" fill="currentColor" />
+            </svg>
+            {active.length ? `Executar · ${active.length} na fila` : 'Executar'}
+          </button>
         </div>
+
+        {runs.length > 0 && (
+          <section className="flow-queue" aria-label="Fila de execuções">
+            <header>
+              <b>Fila</b>
+              {runs.some(r => r.state !== 'waiting' && r.state !== 'running') && (
+                <button className="link" onClick={() => setRuns(list => list.filter(r => r.state === 'waiting' || r.state === 'running'))}>
+                  Limpar
+                </button>
+              )}
+            </header>
+            <ol>
+              {runs.map((r, i) => (
+                <li key={r.id} data-state={r.state}>
+                  <span className="flow-queue-name">{r.label}</span>
+                  <span className="flow-queue-state" role="status">
+                    {r.state === 'waiting'
+                      ? `Na fila · ${active.findIndex(a => a.id === r.id) + 1}º`
+                      : r.state === 'running'
+                        ? r.progress
+                          ? `${r.progress.done} / ${r.progress.total} passos`
+                          : 'Executando'
+                        : r.text}
+                  </span>
+                  {(r.state === 'waiting' || r.state === 'running') && (
+                    <button className="btn small" onClick={() => window.api.cancelRun(r.id)} aria-label={`Cancelar execução ${i + 1}`}>
+                      Cancelar
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
 
         {note && (
           <p className="flow-note" data-kind={note.kind} role={note.kind === 'error' ? 'alert' : 'status'}>
             {note.text}
           </p>
         )}
-        <p className="flow-hint">Arraste um fluxo (.frames, .json ou imagem .png com fluxo) para abrir · duplo clique ou "/" adiciona nó · Delete apaga</p>
+        <p className="flow-hint">
+          Arraste um fluxo para abrir · "/" adiciona nó · Shift + arrastar seleciona · Ctrl+G agrupa · Ctrl+Z desfaz · Ctrl+C / Ctrl+V copiam
+        </p>
         {dragging && (
           <div className="flow-drop" aria-hidden="true">
             Solte para abrir o fluxo
@@ -690,7 +1026,17 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
   )
 }
 
-export function FlowEditor({ models, onSaved, incoming, onIncomingDone }: Omit<EditorProps, 'catalog'>) {
+/** Tudo o que um nó precisa para rodar: ele e os nós que alimentam suas entradas, subindo pelas ligações. */
+function ancestors(id: string, edges: Edge[]) {
+  const into = new Map<string, string[]>()
+  for (const e of edges) into.set(e.target, [...(into.get(e.target) ?? []), e.source])
+  const seen = new Set<string>([id])
+  const queue = [id]
+  while (queue.length) for (const src of into.get(queue.pop()!) ?? []) if (!seen.has(src)) seen.add(src), queue.push(src)
+  return seen
+}
+
+export const FlowEditor = memo(function FlowEditor({ models, onSaved, incoming, onIncomingDone }: Omit<EditorProps, 'catalog'>) {
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -712,4 +1058,4 @@ export function FlowEditor({ models, onSaved, incoming, onIncomingDone }: Omit<E
       <Editor catalog={catalog} models={models} onSaved={onSaved} incoming={incoming} onIncomingDone={onIncomingDone} />
     </ReactFlowProvider>
   )
-}
+})

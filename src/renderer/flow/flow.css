@@ -31,18 +31,19 @@
   width: 300px;
   border-radius: var(--r-m);
   background: var(--sheen), var(--raised);
-  box-shadow: var(--raised-shadow), 0 18px 40px rgb(0 0 0 / 0.55);
+  /* Sombra de desfoque curto: com centenas de nós, desfoque grande custa caro a cada zoom (medido com npm run bench). */
+  box-shadow: var(--raised-shadow), 0 8px 20px rgb(0 0 0 / 0.5);
   font-size: 12.5px;
   transition: box-shadow 0.25s var(--ease);
 }
 .fnode[data-selected] {
-  box-shadow: var(--raised-shadow), 0 0 0 1.5px var(--text), 0 18px 40px rgb(0 0 0 / 0.55);
+  box-shadow: var(--raised-shadow), 0 0 0 1.5px var(--text), 0 8px 20px rgb(0 0 0 / 0.5);
 }
 .fnode[data-status='running'] {
   box-shadow: var(--raised-shadow), 0 0 0 1.5px var(--accent), 0 0 28px rgb(255 106 26 / 0.35);
 }
 .fnode[data-status='error'] {
-  box-shadow: var(--raised-shadow), 0 0 0 1.5px var(--danger), 0 18px 40px rgb(0 0 0 / 0.55);
+  box-shadow: var(--raised-shadow), 0 0 0 1.5px var(--danger), 0 8px 20px rgb(0 0 0 / 0.5);
 }
 .fnode header {
   display: flex;
@@ -501,4 +502,177 @@
 }
 .fnode-image-error {
   color: var(--danger);
+}
+
+/* Executar até aqui: aparece ao passar o mouse ou com o nó selecionado. */
+.fnode-play {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--text-2);
+  opacity: 0;
+  transition:
+    opacity 0.15s var(--ease),
+    color 0.15s var(--ease),
+    background 0.15s var(--ease);
+}
+.fnode:hover .fnode-play,
+.fnode[data-selected] .fnode-play,
+.fnode-play:focus-visible {
+  opacity: 1;
+}
+.fnode-play:hover {
+  color: var(--accent);
+  background: rgb(255 106 26 / 0.12);
+}
+
+/* Tempo da última execução, no pé do nó. */
+.fnode-time {
+  padding: 7px 14px 9px;
+  box-shadow: inset 0 1px 0 var(--line);
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.fnode-time[data-cached] {
+  color: var(--ok);
+}
+
+/* Grupo: área tingida atrás dos nós; só o título pega o mouse (o resto deixa arrastar o fundo). */
+.react-flow__node-fgroup {
+  pointer-events: none;
+}
+.fgroup {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--r-m);
+  background: color-mix(in srgb, var(--g) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--g) 35%, transparent);
+  transition: box-shadow 0.2s var(--ease);
+}
+.fgroup[data-selected] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--g) 80%, var(--text));
+}
+.fgroup-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 10px 0 14px;
+  border-radius: var(--r-m) var(--r-m) 0 0;
+  background: color-mix(in srgb, var(--g) 22%, transparent);
+  pointer-events: all;
+  cursor: grab;
+}
+.fgroup-header input {
+  /* Do tamanho do nome: o resto do título fica livre para pegar e arrastar o grupo. */
+  field-sizing: content;
+  min-width: 4ch;
+  max-width: 70%;
+  padding: 3px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.fgroup-header input:hover {
+  background: rgb(255 255 255 / 0.05);
+}
+.fgroup-header input:focus-visible {
+  outline: none;
+  background: rgb(0 0 0 / 0.35);
+  box-shadow: 0 0 0 1px var(--line);
+}
+/* Bolinha com a próxima cor: clicar troca. */
+.fgroup-color {
+  flex: none;
+  margin-left: auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--n);
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 0.5), 0 0 0 3px rgb(255 255 255 / 0.18);
+}
+.fgroup-color:hover {
+  transform: scale(1.12);
+}
+.react-flow__node-fgroup .fgroup-line {
+  border-color: transparent;
+  pointer-events: all;
+}
+.react-flow__node-fgroup .fgroup-handle {
+  width: 10px;
+  height: 10px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--text);
+  pointer-events: all;
+}
+
+/* Fila de execuções do editor */
+.flow-queue {
+  position: absolute;
+  z-index: 5;
+  right: 12px;
+  top: 64px;
+  width: 300px;
+  padding: 10px 12px 12px;
+  border-radius: var(--r-m);
+  background: rgb(11 11 13 / 0.86);
+  backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), inset 0 0 0 1px rgb(255 255 255 / 0.06), 0 10px 30px rgb(0 0 0 / 0.5);
+  font-size: 12.5px;
+}
+.flow-queue header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+.flow-queue ol {
+  display: grid;
+  gap: 2px;
+}
+.flow-queue li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 1px 10px;
+  padding: 7px 0;
+}
+.flow-queue li + li {
+  box-shadow: inset 0 1px 0 var(--line);
+}
+.flow-queue-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.flow-queue-state {
+  grid-column: 1;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.flow-queue li[data-state='running'] .flow-queue-state {
+  color: var(--accent);
+}
+.flow-queue li[data-state='done'] .flow-queue-state {
+  color: var(--ok);
+}
+.flow-queue li[data-state='error'] .flow-queue-state {
+  color: var(--danger);
+}
+.flow-queue .btn {
+  grid-column: 2;
+  grid-row: 1 / span 2;
 }

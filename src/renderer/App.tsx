@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import heroArt from './assets/hero.jpg'
 import arquitetura from './assets/styles/arquitetura.jpg'
 import cinematico from './assets/styles/cinematico.jpg'
@@ -299,6 +299,9 @@ export function App() {
   }, [busy])
 
   const go = (next: View) => transition(() => setView(next))
+  // Funções estáveis para o editor de nós: prévia ou rodapé que mudam aqui não redesenham o editor.
+  const clearIncoming = useCallback(() => setIncoming(null), [])
+  const addSaved = useCallback((entries: Entry[]) => setHistory(list => [...entries, ...list.filter(e => !entries.some(n => n.file === e.file))]), [])
 
   const tplName = model.startsWith(TPL) ? model.slice(TPL.length) : null
   const tpl = tplName ? imageModels.find(t => t.name === tplName) : undefined
@@ -634,8 +637,8 @@ export function App() {
           <FlowEditor
             models={boot.models}
             incoming={incoming}
-            onIncomingDone={() => setIncoming(null)}
-            onSaved={entries => setHistory(list => [...entries, ...list.filter(e => !entries.some(n => n.file === e.file))])}
+            onIncomingDone={clearIncoming}
+            onSaved={addSaved}
           />
         ) : view === 'templates' ? (
           <Templates onOpen={openTemplate} />

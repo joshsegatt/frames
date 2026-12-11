@@ -73,13 +73,24 @@ test('pedido de API do ComfyUI (o que fica dentro das imagens do Frames) também
   assert.deepEqual(toPrompt(nodes, edges, catalog).prompt, prompt)
 })
 
-test('formato do Frames: salvar e abrir devolve o mesmo grafo', () => {
-  const { nodes, edges } = importFlow(fixture('image_sdxl_simple.json'), catalog)
-  const file = JSON.parse(JSON.stringify(toFramesFile('meu fluxo', nodes, edges)))
+test('grupos do ComfyUI viram grupos do Frames (posição, tamanho, nome e cor)', () => {
+  const { groups } = importFlow(fixture('image_sdxl_simple.json'), catalog)
+  assert.deepEqual(groups, [
+    { id: 'g0', title: 'Prompt', color: '#3f789e', x: 520, y: 200, w: 430, h: 570 },
+    { id: 'g1', title: 'Image Size', color: '#3f789e', x: 520, y: 800, w: 420, h: 260 },
+  ])
+})
+
+test('formato do Frames: salvar e abrir devolve o mesmo grafo, com os grupos', () => {
+  const { nodes, edges, groups } = importFlow(fixture('image_sdxl_simple.json'), catalog)
+  const file = JSON.parse(JSON.stringify(toFramesFile('meu fluxo', nodes, edges, groups)))
   const back = importFlow(file, catalog)
   assert.equal(back.kind, 'frames')
   assert.deepEqual(back.nodes, nodes)
   assert.deepEqual(back.edges, edges)
+  assert.deepEqual(back.groups, groups)
+  // Grupo com forma inválida num arquivo não entra.
+  assert.deepEqual(importFlow({ ...file, groups: [{ title: 'x', x: 'a' }] }, catalog).groups, [])
 })
 
 test('campo ligado a outro nó vai ao motor como ligação, não como valor', () => {

@@ -1,0 +1,71 @@
+// Abre o app de verdade e dirige a janela pelo protocolo de depuração do Chrome (sem dependência extra).
+// Usado por scripts/verify.mjs (prova de tela) e scripts/bench.mjs (medição de leveza).
+import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import electron from 'electron'
+
+const PORT = 9333
+export const sleep = ms => new Promise(r => setTimeout(r, ms))
+
+/** Abre uma sessão de depuração numa página do app. */
+async function connect(target) {
+  const ws = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((ok, fail) => Object.assign(ws, { onopen: ok, onerror: fail }))
+  let nextId = 0
+  const pending = new Map()
+  ws.onmessage = ev => {
+    const msg = JSON.parse(ev.data)
+    pending.get(msg.id)?.(msg)
+    pending.delete(msg.id)
+  }
+  const cdp = (method, params = {}) =>
+    new Promise((ok, fail) => {
+      const id = ++nextId
+      pending.set(id, msg => (msg.error ? fail(new Error(msg.error.message)) : ok(msg.result)))
+      ws.send(JSON.stringify({ id, method, params }))
+    })
+  // Erro dentro da página (exceção ou promessa recusada) falha aqui, em vez de voltar como "vazio" e passar em silêncio.
+  const js = async expression => {
+    const { result, exceptionDetails } = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+    if (exceptionDetails) throw new Error(`Erro na página: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`)
+    return result.value
+  }
+  const shot = async name => {
+    const { data } = await cdp('Page.captureScreenshot', { format: 'png' })
+    writeFileSync(`.verify/${name}.png`, Buffer.from(data, 'base64'))
+    console.log(`print: .verify/${name}.png`)
+  }
+  const waitFor = async (what, expression, seconds) => {
+    for (let i = 0; i < seconds * 4; i++) {
+      if (await js(expression)) return
+      await sleep(250)
+    }
+    // Na falha, guarda o que estava na tela para entender o porquê.
+    await shot('falha').catch(() => {})
+    throw new Error(`Não aconteceu em ${seconds}s: ${what}`)
+  }
+  return { cdp, js, shot, waitFor }
+}
+
+/** Liga o Frames e conecta na janela principal. close() fecha o app. */
+export async function launch() {
+  // O Windows marca a janela como escondida quando a tela apaga ou fica atrás de outra; aí o Chromium pausa
+  // medições e animações e o editor não desenha as ligações. O teste não pode depender de alguém olhando a tela.
+  const FLAGS = ['--disable-features=CalculateNativeWinOcclusion', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']
+  const app = spawn(/** @type {any} */ (electron), [`--remote-debugging-port=${PORT}`, ...FLAGS, '.'], { stdio: 'ignore' })
+  const close = () => app.kill()
+  try {
+    let main
+    for (let i = 0; i < 60 && !main; i++) {
+      await sleep(500)
+      try {
+        main = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find(t => t.type === 'page' && t.url.endsWith('index.html'))
+      } catch { /* ainda abrindo */ }
+    }
+    if (!main) throw new Error('A janela do Frames não abriu.')
+    return { ...(await connect(main)), close }
+  } catch (err) {
+    close()
+    throw err
+  }
+}

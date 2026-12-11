@@ -6,15 +6,22 @@ import { defaultValues, fromPrompt, layout } from './graph.mjs'
 /** @typedef {import('./graph.mjs').Catalog} Catalog */
 /** @typedef {import('./graph.mjs').FlowNode} FlowNode */
 /** @typedef {import('./graph.mjs').FlowEdge} FlowEdge */
-/** @typedef {{ nodes: FlowNode[], edges: FlowEdge[], warnings: string[], kind: 'frames' | 'comfy' | 'comfy-api' }} Imported */
+/** Grupo: retângulo com nome e cor que junta nós (não vai ao motor). @typedef {{ id: string, title: string, color: string, x: number, y: number, w: number, h: number }} FlowGroup */
+/** @typedef {{ nodes: FlowNode[], edges: FlowEdge[], groups: FlowGroup[], warnings: string[], kind: 'frames' | 'comfy' | 'comfy-api' }} Imported */
 
 export const FRAMES_FORMAT = 'frames-flow'
 
 /**
  * Conteúdo do arquivo de fluxo do Frames.
- * @param {string} name @param {FlowNode[]} nodes @param {FlowEdge[]} edges
+ * @param {string} name @param {FlowNode[]} nodes @param {FlowEdge[]} edges @param {FlowGroup[]} [groups]
  */
-export const toFramesFile = (name, nodes, edges) => ({ format: FRAMES_FORMAT, version: 1, name, nodes, edges })
+export const toFramesFile = (name, nodes, edges, groups = []) => ({ format: FRAMES_FORMAT, version: 1, name, nodes, edges, groups })
+
+/** Grupos que vieram num arquivo: só os de forma válida. @param {unknown} list @returns {FlowGroup[]} */
+const cleanGroups = list =>
+  (Array.isArray(list) ? list : [])
+    .filter(g => g && [g.x, g.y, g.w, g.h].every(n => Number.isFinite(n)))
+    .map((g, i) => ({ id: String(g.id ?? `g${i}`), title: String(g.title ?? 'Grupo'), color: /^#[0-9a-f]{3,8}$/i.test(g.color) ? g.color : '#8a8a94', x: g.x, y: g.y, w: g.w, h: g.h }))
 
 /**
  * Textos guardados num PNG (blocos tEXt e iTXt sem compressão), por palavra-chave.
@@ -256,9 +263,17 @@ export function fromWorkflow(workflow, catalog) {
   if (lost) warnings.push(`${lost} ${lost === 1 ? 'ligação não pôde ser refeita' : 'ligações não puderam ser refeitas'}.`)
   if (missing.size) warnings.push(`O motor instalado não tem: ${[...missing].join(', ')}.`)
 
-  // Subgrafo aberto traz posições de outro plano: reorganiza tudo para não sobrepor.
+  // Subgrafo aberto traz posições de outro plano: reorganiza tudo para não sobrepor (e aí os grupos não batem mais).
   const placed = subgraphs.size ? layout(nodes, edges, catalog) : nodes
-  return { nodes: placed, edges, warnings, kind: 'comfy' }
+  /** @type {any[]} */
+  const comfyGroups = subgraphs.size ? [] : workflow.groups ?? []
+  const groups = cleanGroups(
+    comfyGroups.map(g => {
+      const [x, y, w, h] = Array.isArray(g?.bounding) ? g.bounding.map(Number) : []
+      return { id: `g${g?.id ?? ''}`, title: g?.title, color: g?.color, x, y, w, h }
+    }),
+  ).map((g, i) => ({ ...g, id: `g${i}` }))
+  return { nodes: placed, edges, groups, warnings, kind: 'comfy' }
 }
 
 /**
@@ -270,14 +285,14 @@ export function importFlow(json, catalog) {
   const data = /** @type {any} */ (json)
   if (data?.format === FRAMES_FORMAT && Array.isArray(data.nodes) && Array.isArray(data.edges)) {
     const missing = [...new Set(data.nodes.map((/** @type {FlowNode} */ n) => n.type).filter((/** @type {string} */ t) => !(t in catalog)))]
-    return { nodes: data.nodes, edges: data.edges, warnings: missing.length ? [`O motor instalado não tem: ${missing.join(', ')}.`] : [], kind: 'frames' }
+    return { nodes: data.nodes, edges: data.edges, groups: cleanGroups(data.groups), warnings: missing.length ? [`O motor instalado não tem: ${missing.join(', ')}.`] : [], kind: 'frames' }
   }
   if (Array.isArray(data?.nodes)) return fromWorkflow(data, catalog)
   const values = data && typeof data === 'object' ? Object.values(data) : []
   if (values.length && values.every(v => v && typeof v === 'object' && typeof v.class_type === 'string')) {
     const { nodes, edges } = fromPrompt(data, catalog)
     const missing = [...new Set(nodes.map(n => n.type).filter(t => !(t in catalog)))]
-    return { nodes, edges, warnings: missing.length ? [`O motor instalado não tem: ${missing.join(', ')}.`] : [], kind: 'comfy-api' }
+    return { nodes, edges, groups: [], warnings: missing.length ? [`O motor instalado não tem: ${missing.join(', ')}.`] : [], kind: 'comfy-api' }
   }
   throw new Error('Este arquivo não é um fluxo que o Frames reconheça.')
 }

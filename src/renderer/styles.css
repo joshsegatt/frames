@@ -263,7 +263,8 @@ h2 {
   color: var(--text);
 }
 
-.top {
+/* Só a barra do app: "top" também é classe de controles do React Flow (alças de redimensionar). */
+.app > .top {
   grid-area: top;
   display: flex;
   align-items: center;
@@ -271,7 +272,7 @@ h2 {
   padding: 0 156px 0 16px; /* à direita ficam os botões da janela */
   -webkit-app-region: drag;
 }
-.top > * {
+.app > .top > * {
   -webkit-app-region: no-drag;
 }
 
@@ -303,7 +304,7 @@ h2 {
 .tabs[data-none]::before {
   opacity: 0;
 }
-.top .tabs {
+.app > .top .tabs {
   grid-template-columns: repeat(3, 118px);
 }
 .tabs button {
