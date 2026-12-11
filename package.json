@@ -79,5 +79,8 @@
       "license": "LICENSE",
       "artifactName": "Frames-Setup-${version}.exe"
     }
+  },
+  "dependencies": {
+    "@phosphor-icons/react": "^2.1.10"
   }
 }

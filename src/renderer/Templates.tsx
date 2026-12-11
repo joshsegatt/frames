@@ -63,6 +63,12 @@ export function Templates({ boot, onUse, onNodes, onExtension }: Props) {
     for (const t of list ?? []) c[t.objective] = (c[t.objective] ?? 0) + 1
     return c
   }, [list])
+  // Capa de cada objetivo: o primeiro fluxo dele que tem imagem.
+  const covers = useMemo(() => {
+    const c: Record<string, string | undefined> = {}
+    for (const o of OBJECTIVES) c[o.key] = (list ?? []).find(t => (!o.key || t.objective === o.key) && t.thumb)?.thumb ?? undefined
+    return c
+  }, [list])
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
     const filtered = (list ?? []).filter(
@@ -84,6 +90,9 @@ export function Templates({ boot, onUse, onNodes, onExtension }: Props) {
   if (error) return <p className="muted">Não consegui ler os fluxos prontos: {error}</p>
 
   const fitting = (list ?? []).filter(t => fit(t)?.level === 'ok').length
+  // Vitrine: até 3 fluxos já baixados que abrem no modo simples, em capa grande (só sem busca nem filtro).
+  // Sai do que já passou pelos filtros, e só o que cabe na placa (sem modelo para baixar, sempre cabe).
+  const featured = !query && !objective ? shown.filter(t => t.app && t.thumb && t.models.every(m => m.installed) && (fit(t)?.level ?? 'ok') === 'ok').slice(0, 3) : []
   return (
     <section className="page templates">
       <header>
@@ -105,13 +114,29 @@ export function Templates({ boot, onUse, onNodes, onExtension }: Props) {
       <div className="chips" role="group" aria-label="Objetivo">
         {OBJECTIVES.map(o => (
           <button key={o.key || 'todos'} aria-pressed={objective === o.key} onClick={() => setObjective(o.key)}>
+            {covers[o.key] && <img className="chip-thumb" src={covers[o.key]} alt="" />}
             {o.label} <span className="chip-count">{counts[o.key] ?? 0}</span>
           </button>
         ))}
       </div>
 
+      {featured.length > 0 && (
+        <section className="tpl-featured" aria-label="Prontos para usar">
+          {featured.map(t => (
+            <button key={t.name} className="feature" onClick={() => onUse(t.name)} aria-label={`Usar ${t.title}`}>
+              <img src={t.thumb!} alt="" />
+              <i className="feature-badge">Pronto</i>
+              <span>
+                <b>{t.title}</b>
+                <em>{t.summary}</em>
+              </span>
+            </button>
+          ))}
+        </section>
+      )}
+
       <ul className="tpl-grid">
-        {shown.map(t => {
+        {shown.filter(t => !featured.includes(t)).map(t => {
           const missing = t.models.filter(m => !m.installed)
           const p = progress[t.name]
           const pct = p?.total ? Math.floor((p.received / p.total) * 100) : 0

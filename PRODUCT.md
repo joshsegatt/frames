@@ -55,7 +55,7 @@ Frames é um app desktop de geração de imagem e vídeo por IA que roda no comp
 ## Evidence on Hand
 
 - Imagem real gerada pelo motor do Frames: `.verify/motor-teste.png`.
-- Arte do início gerada pelo próprio motor: `src/renderer/assets/hero.jpg` (origem em `hero.jpg.json`).
+- Artes da vitrine de abertura e dos cards de estilo geradas pelo próprio motor (Z-Image-Turbo Int8): `src/renderer/assets/vitrine/` e `src/renderer/assets/styles/` (origem em `origem.json` de cada pasta).
 - Não há logo oficial, depoimentos, números de uso nem preços. Não inventar.
 
 ## Product Principles
