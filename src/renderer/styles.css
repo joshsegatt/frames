@@ -2138,3 +2138,10 @@ input[type='range']::-webkit-slider-thumb {
 .install-step .bar {
   position: static;
 }
+
+/* Tela de erro do motor: tentar de novo e copiar o diagnóstico lado a lado. */
+.notice-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}

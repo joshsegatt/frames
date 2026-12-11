@@ -127,7 +127,9 @@ const handle = (channel, fn) =>
       return await fn(e, ...args)
     } catch (err) {
       // Os últimos erros vão para o log local (diagnóstico); a mensagem segue para a tela como antes.
-      writeLog(`${channel}: ${err instanceof Error ? err.message : String(err)}`)
+      // Cancelar é escolha do usuário, não erro: não empurra os erros de verdade para fora do diagnóstico.
+      const text = err instanceof Error ? err.message : String(err)
+      if (text !== 'Geração cancelada.') writeLog(`${channel}: ${text}`)
       throw err
     }
   })
@@ -211,13 +213,13 @@ function boot() {
 
 handle('frames:boot', boot)
 
-// Antes da primeira instalação: falta de espaço e placa sem suporte, antes de baixar os ~10 GB. Com o motor pronto, nada a checar.
+// Antes da primeira instalação: falta de espaço e placa sem suporte, antes de baixar os ~10 GB.
+// Só na instalação do zero: numa troca de versão do motor a antiga segue funcionando, e bloquear o app seria pior.
 handle('frames:preflight', () => {
   // Para provar a tela sem um PC limpo: FRAMES_TEST_PREFLIGHT=disk|gpu finge o problema (as mensagens são as reais).
   const test = process.env.FRAMES_TEST_PREFLIGHT
   if (test) return checkSetup({ freeBytes: test === 'disk' ? 12 * 2 ** 30 : 200 * 2 ** 30, drive: 'C:\\', gpus: test === 'gpu' ? ['Intel(R) UHD Graphics 770'] : ['NVIDIA GeForce RTX 4060'] })
-  const plan = installPlan(home)
-  return plan === 'ready' || plan === 'held' ? [] : preflight(home)
+  return installPlan(home) === 'fresh' ? preflight(home) : []
 })
 
 // "Copiar diagnóstico": versões, placa, disco, extensões e o fim do log, sem a pasta nem o nome do usuário.
@@ -272,7 +274,11 @@ async function checkUpdates() {
   autoUpdater.on('update-available', i => tell({ state: 'downloading', version: i.version, percent: 0 }))
   autoUpdater.on('download-progress', p => update && tell({ ...update, percent: Math.floor(p.percent) }))
   autoUpdater.on('update-downloaded', i => tell({ state: 'ready', version: i.version }))
-  autoUpdater.on('error', err => writeLog(`Atualização: ${err.message}`))
+  autoUpdater.on('error', err => {
+    writeLog(`Atualização: ${err.message}`)
+    // Download que falhou não fica preso em "Baixando": some do topo e tenta de novo na próxima abertura.
+    if (update?.state === 'downloading') tell(null)
+  })
   await autoUpdater.checkForUpdates().catch(err => writeLog(`Atualização: ${err.message}`))
 }
 handle('frames:update-state', () => update)

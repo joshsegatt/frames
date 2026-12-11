@@ -706,6 +706,25 @@ export function App() {
   const homeActive = view === 'image' || view === 'video' || view === 'flow'
   const tabIndex = ['image', 'video', 'flow'].indexOf(view)
 
+  // "Copiar diagnóstico": em Ajustes e na tela de erro do motor (quando mais se precisa dele, Ajustes nem abre).
+  const diagButton = (
+    <button
+      className="btn"
+      onClick={() =>
+        window.api
+          .diagnostics()
+          .then(() => {
+            setDiagCopied(true)
+            setTimeout(() => setDiagCopied(false), 2000)
+          })
+          .catch(err => setError(message(err)))
+      }
+    >
+      <Icon>{diagCopied ? icons.check : icons.copy}</Icon>
+      {diagCopied ? 'Diagnóstico copiado' : 'Copiar diagnóstico'}
+    </button>
+  )
+
   const panel = (
       <aside className="panel" aria-label="Ajustes" hidden={!showPanel}>
         {/* Com um resultado na tela, o painel é o que vai sair na próxima vez (o que fez a imagem está na legenda). */}
@@ -1253,7 +1272,11 @@ export function App() {
           <div className="notice">
             <h1>O motor não ligou</h1>
             <p className="detail">{bootError}</p>
-            <button className="btn" onClick={() => start()}>Tentar de novo</button>
+            <div className="notice-actions">
+              <button className="btn" onClick={() => start()}>Tentar de novo</button>
+              {diagButton}
+            </div>
+            <p className="muted">O diagnóstico vai para a área de transferência, sem a sua pasta nem o seu nome. Cole numa mensagem para quem te passou o Frames.</p>
           </div>
         ) : preflight.length ? (
           <div className="notice">
@@ -1376,21 +1399,7 @@ export function App() {
             )}
             <h2>Algo deu errado?</h2>
             <p className="muted">Copia versões, placa, disco e os últimos erros, sem a sua pasta nem o seu nome. Nada é enviado: você cola onde quiser.</p>
-            <button
-              className="btn"
-              onClick={() =>
-                window.api
-                  .diagnostics()
-                  .then(() => {
-                    setDiagCopied(true)
-                    setTimeout(() => setDiagCopied(false), 2000)
-                  })
-                  .catch(err => setError(message(err)))
-              }
-            >
-              <Icon>{diagCopied ? icons.check : icons.copy}</Icon>
-              {diagCopied ? 'Diagnóstico copiado' : 'Copiar diagnóstico'}
-            </button>
+            {diagButton}
           </section>
         ) : view === 'models' ? (
           <Models

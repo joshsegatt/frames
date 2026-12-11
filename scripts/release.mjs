@@ -11,10 +11,12 @@ const dry = process.argv.includes('--dry')
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
 const tag = `v${version}`
 
+// Shell só para o npm (npm.cmd no Windows): com shell, os argumentos vão sem aspas e "Frames 0.2.0" viraria dois.
+const shell = (/** @type {string} */ cmd) => cmd === 'npm' && process.platform === 'win32'
 /** @param {string} cmd @param {string[]} args */
-const out = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', shell: process.platform === 'win32' }).trim()
+const out = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', shell: shell(cmd) }).trim()
 /** @param {string} cmd @param {string[]} args */
-const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', shell: process.platform === 'win32' })
+const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', shell: shell(cmd) })
 /** @param {string} text */
 const fail = text => {
   console.error(`release: ${text}`)

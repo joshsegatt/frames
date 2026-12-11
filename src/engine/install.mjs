@@ -81,7 +81,12 @@ export function checkSetup({ freeBytes, drive, gpus }) {
 /** checkSetup com o disco da pasta de dados e as placas deste PC. @param {string} home */
 export function preflight(home) {
   const drive = path.parse(path.resolve(home)).root
-  const s = statfsSync(drive)
+  let s
+  try {
+    s = statfsSync(drive)
+  } catch {
+    return [{ kind: /** @type {const} */ ('disk'), text: `Não encontrei o disco ${drive} da pasta de dados (${home}). Conecte o disco ou mude a pasta (FRAMES_HOME) e tente de novo.` }]
+  }
   /** @type {string[]} */
   let gpus = []
   try {

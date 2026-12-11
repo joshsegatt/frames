@@ -237,7 +237,7 @@ declare global {
       /** Passo da primeira instalação (1 a 4). */
       onInstallStep(cb: (s: { n: number; total: number; label: string }) => void): Unsubscribe
       /** Atualização do app: baixando ou pronta para instalar ao reiniciar. */
-      onUpdate(cb: (u: UpdateState) => void): Unsubscribe
+      onUpdate(cb: (u: UpdateState | null) => void): Unsubscribe
       /** O que impede a primeira instalação (falta de espaço bloqueia; placa sem suporte deixa seguir). */
       preflight(): Promise<{ kind: 'disk' | 'gpu'; text: string }[]>
       /** Copia o diagnóstico para a área de transferência (sem a pasta nem o nome do usuário) e devolve o texto. */
