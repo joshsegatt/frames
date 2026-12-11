@@ -15,3 +15,7 @@ A interface usa a fonte **Geist** (Vercel, em colaboração com basement.studio)
 ## Editor de nós
 
 O editor de nós usa o **React Flow** (@xyflow/react, xyflow), licenciado sob a licença MIT.
+
+## Ícones
+
+A interface usa os **Phosphor Icons** (@phosphor-icons/react, Phosphor Icons), licenciados sob a licença MIT.
