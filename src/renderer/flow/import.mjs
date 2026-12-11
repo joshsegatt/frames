@@ -127,7 +127,9 @@ function flatten(graph, subgraphs, prefix, warnings, depth = 0) {
     const slotOf = (list, shown, k) => {
       const name = list?.[k]?.name
       const at = (shown ?? []).findIndex(s => s.name === name)
-      return at >= 0 ? at : k
+      if (at >= 0) return at
+      // Pela posição só quando o nó mostra todas as entradas; uma entrada escondida não tem ligação de fora.
+      return !shown || shown.length === (list ?? []).length ? k : -1
     }
     // Quem alimenta, de fora, a entrada k do subgrafo.
     const outer = (/** @type {number} */ k) => into.find(l => l.target_slot === slotOf(def.inputs, host.inputs, k))

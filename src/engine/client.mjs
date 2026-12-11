@@ -83,9 +83,15 @@ export function parsePreview(buf) {
  * @typedef {{ ok: true } | { ok: false, err: Error } | { ok: false, lost: true }} Outcome
  */
 
-/** Erro do motor (execution_error) com o nó que falhou, para o editor marcar. @param {any} data */
-const engineError = data =>
-  Object.assign(new Error(`Erro no nó ${data?.node_type}: ${data?.exception_message}`), { nodeErrors: { [data?.node_id]: String(data?.exception_message) } })
+export const OUT_OF_MEMORY = 'A placa de vídeo ficou sem memória. Use a qualidade Rascunho, menos imagens por vez ou o modo Economia em Ajustes.'
+
+/** Erro do motor (execution_error) com o nó que falhou, para o editor marcar. Falta de memória vira uma instrução. @param {any} data */
+export const engineError = data => {
+  const raw = String(data?.exception_message ?? '')
+  const oom = /out of memory|OutOfMemory|allocation on device/i.test(`${data?.exception_type ?? ''} ${raw}`)
+  const text = oom ? OUT_OF_MEMORY : raw
+  return Object.assign(new Error(oom ? text : `Erro no nó ${data?.node_type}: ${raw}`), { nodeErrors: { [data?.node_id]: text } })
+}
 
 /**
  * Sem a conexão ao vivo, descobre pelo histórico do motor como o trabalho terminou (ou espera ele terminar).

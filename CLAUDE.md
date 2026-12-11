@@ -14,6 +14,8 @@ App desktop (Electron) de geração de imagem e vídeo. Código aberto, GPL-3.0.
 - Marca: o usuário não deve ver o nome ComfyUI no app. Textos vindos do motor passam por `rebrand` (`graph.mjs`). A atribuição exigida pela GPL-3 fica em `NOTICE.md`.
 - Instalação do motor sem depender do PC: sem git baixa o zip da versão fixada; sem uv baixa o uv oficial para `<FRAMES_HOME>/tools` (`src/engine/install.mjs`).
 - Nunca editar arquivos dentro de `<FRAMES_HOME>/engine`: atualizar o motor é trocar a tag.
+- **Modelos atuais na aba Imagem** (`src/engine/image.mjs`): o pedido sai de um fluxo pronto do motor (lista curada `IMAGE_TEMPLATES`), trocando só texto, tamanho, lote, seed e imagem de entrada. Vídeo segue o mesmo molde (`video.mjs`).
+- **Modo de memória** (`memoryMode`/`memoryArgs` em `run.mjs`): Automático, Economia (pesos fp8) ou Máxima qualidade; guardado em `<FRAMES_HOME>/data/frames-settings.json` com a VRAM vista por último. Trocar o modo religa o motor.
 
 ## Comandos
 

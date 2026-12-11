@@ -1,10 +1,23 @@
 export interface BootInfo {
   gpu: string
   vramGb: number
+  ramGb: number
   models: string[]
   loras: string[]
   samplers: string[]
   version: string
+  memory: { setting: MemorySetting; mode: 'economy' | 'max' }
+}
+
+export type MemorySetting = 'auto' | 'economy' | 'max'
+
+/** Modelo atual da aba Imagem (fluxo pronto do motor). size em bytes; missing: arquivos ainda não baixados. */
+export interface ImageModel {
+  name: string
+  title: string
+  size: number
+  missing: number
+  img2img: boolean
 }
 
 export interface Entry {
@@ -29,7 +42,7 @@ export interface Entry {
 
 /** Configurações da tela guardadas com cada resultado (para usar de novo ou variar). */
 export type SavedParams =
-  | { kind: 'image'; request: Omit<GenerateParams, 'params'>; ui: { prompt: string; style: string } }
+  | { kind: 'image'; request: Omit<GenerateParams, 'params' | 'image' | 'imageName'>; ui: { prompt: string; style: string } }
   | { kind: 'video'; request: Omit<VideoParams, 'params' | 'image' | 'imageName'>; ui: { prompt: string; style: string } }
 
 export interface Status {
@@ -51,6 +64,11 @@ export interface GenerateParams {
   quality: 'draft' | 'full'
   sampler: string
   lora: { name: string; strength: number } | null
+  /** Fluxo pronto (modelo atual); sem ele, usa o checkpoint em model. */
+  template?: string | null
+  strength?: number
+  image?: Uint8Array | null
+  imageName?: string | null
   params?: SavedParams
 }
 
@@ -105,6 +123,8 @@ declare global {
       history(): Promise<Entry[]>
       status(): Promise<Status | null>
       generate(params: GenerateParams): Promise<Entry[]>
+      imageModels(): Promise<ImageModel[]>
+      setMemory(setting: MemorySetting): Promise<BootInfo>
       favorite(file: string, fav: boolean): Promise<Entry[]>
       cancel(origin: 'create' | 'flow'): Promise<void>
       catalog(): Promise<Record<string, unknown>>

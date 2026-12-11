@@ -16,11 +16,28 @@ const freePort = () =>
     })
   })
 
+/** @typedef {'auto' | 'economy' | 'max'} MemorySetting */
+
 /**
- * @param {{ home?: string, log?: (line: string) => void }} [opts]
- * @returns {Promise<{ url: string, stop: () => void }>}
+ * Modo de memória que vale para esta placa. Automático: placa de até 8 GB vai para Economia.
+ * Antes de o motor ligar pela primeira vez a memória da placa não é conhecida (vramGb 0): começa em Máxima qualidade.
+ * @param {MemorySetting} setting @param {number} vramGb
+ * @returns {'economy' | 'max'}
  */
-export async function startEngine({ home = framesHome(), log = console.log } = {}) {
+export const memoryMode = (setting, vramGb) => (setting === 'auto' ? (vramGb > 0 && vramGb <= 8 ? 'economy' : 'max') : setting)
+
+/**
+ * Opções do motor por modo. Economia: pesos em fp8 (metade da memória, perda pequena de detalhe) e modo de pouca VRAM
+ * (só age onde a memória dinâmica do motor não funciona). O motor já tira da placa o que não cabe nos dois modos.
+ * @param {'economy' | 'max'} mode
+ */
+export const memoryArgs = mode => (mode === 'economy' ? ['--fp8_e4m3fn-unet', '--fp8_e4m3fn-text-enc', '--lowvram'] : [])
+
+/**
+ * @param {{ home?: string, log?: (line: string) => void, extraArgs?: string[] }} [opts]
+ * @returns {Promise<{ url: string, stop: () => Promise<void> }>}
+ */
+export async function startEngine({ home = framesHome(), log = console.log, extraArgs = [] } = {}) {
   const { engine, python, data } = enginePaths(home)
   mkdirSync(data, { recursive: true })
   // As imagens de exemplo do motor (example.png) ficam na pasta dele; a pasta de entrada usada é a de dados.
@@ -36,6 +53,7 @@ export async function startEngine({ home = framesHome(), log = console.log } = {
   // Opcional: reaproveita modelos de outra instalação (formato extra_model_paths.yaml do ComfyUI).
   const extra = path.join(home, 'extra_model_paths.yaml')
   if (existsSync(extra)) args.push('--extra-model-paths-config', extra)
+  args.push(...extraArgs)
 
   const child = spawn(python, args, { cwd: engine, windowsHide: true })
   let exited = false
@@ -46,9 +64,21 @@ export async function startEngine({ home = framesHome(), log = console.log } = {
       for (const line of String(chunk).split(/[\r\n]+/)) if (line.trim()) log(line)
     })
   }
-  child.on('exit', () => (exited = true))
-  const stop = () => void (exited || child.kill())
-  process.once('exit', stop)
+  // Fechar o Frames fecha o motor; o aviso sai quando o motor fecha antes (troca de modo), para não acumular.
+  const onAppExit = () => void (exited || child.kill())
+  process.once('exit', onAppExit)
+  child.on('exit', () => {
+    exited = true
+    process.off('exit', onAppExit)
+  })
+  // Espera o processo sair: só então a memória da placa fica livre para um motor novo.
+  /** @returns {Promise<void>} */
+  const stop = () =>
+    new Promise(resolve => {
+      if (exited) return resolve()
+      child.once('exit', () => resolve())
+      child.kill()
+    })
 
   // Primeira subida importa o PyTorch e pode levar minutos em disco frio.
   const deadline = Date.now() + 5 * 60_000
@@ -59,6 +89,6 @@ export async function startEngine({ home = framesHome(), log = console.log } = {
     } catch { /* ainda subindo */ }
     await new Promise(r => setTimeout(r, 500))
   }
-  stop()
+  await stop()
   throw new Error(`O motor não respondeu em 5 minutos:\n${tail}`)
 }

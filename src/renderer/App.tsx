@@ -10,9 +10,9 @@ import { FlowEditor } from './flow/FlowEditor'
 import { Galaxy } from './Galaxy'
 import { Templates } from './Templates'
 import { VIDEO_SIZES } from '../engine/video.mjs'
-import type { BootInfo, Entry, GenerateParams, SavedParams, Status, VideoParams, VideoStatus } from './frames'
+import type { BootInfo, Entry, GenerateParams, ImageModel, MemorySetting, SavedParams, Status, VideoParams, VideoStatus } from './frames'
 
-type View = 'image' | 'video' | 'flow' | 'history' | 'favorites' | 'models' | 'templates'
+type View = 'image' | 'video' | 'flow' | 'history' | 'favorites' | 'models' | 'templates' | 'settings'
 
 const FORMATS = [
   { key: '16:9', label: 'Widescreen', w: 18, h: 10, size: [1344, 768] },
@@ -153,7 +153,24 @@ const icons = {
     </>
   ),
   check: <path d="m5 10.5 3 3 7-7" />,
+  download: <path d="M10 3.5v9M6 9l4 4 4-4M4 16.5h12" />,
+  settings: (
+    <>
+      <path d="M4 6h7M15 6h1M4 14h1M9 14h7" />
+      <circle cx="13" cy="6" r="2" />
+      <circle cx="7" cy="14" r="2" />
+    </>
+  ),
 }
+
+// Modelo atual (fluxo pronto) no seletor: "tpl:<nome>"; checkpoint: o nome do arquivo.
+const TPL = 'tpl:'
+
+const MEMORY_MODES: { key: MemorySetting; label: string; text: string }[] = [
+  { key: 'auto', label: 'Automático', text: 'Economia em placas de até 8 GB; Máxima qualidade nas maiores.' },
+  { key: 'economy', label: 'Economia', text: 'Pesos do modelo em fp8: usa cerca de metade da memória, com perda pequena de detalhe.' },
+  { key: 'max', label: 'Máxima qualidade', text: 'Pesos na precisão original. O que não cabe na placa fica na memória do PC, mais devagar.' },
+]
 
 export function App() {
   const [boot, setBoot] = useState<BootInfo | null>(null)
@@ -198,6 +215,13 @@ export function App() {
   const [vSteps, setVSteps] = useState(20)
   // Imagem inicial: escolhida agora (bytes) ou reaproveitada de uma geração anterior (só o nome, já na pasta do motor).
   const [startImage, setStartImage] = useState<{ url: string; bytes: Uint8Array | null; name: string } | null>(null)
+
+  // Modelos atuais da aba Imagem (fluxos prontos do motor) e a imagem de entrada (imagem para imagem).
+  const [imageModels, setImageModels] = useState<ImageModel[]>([])
+  const [modelDl, setModelDl] = useState<Record<string, { pct: number; index: number; count: number }>>({})
+  const [inImage, setInImage] = useState<{ url: string; bytes: Uint8Array | null; name: string } | null>(null)
+  const [strength, setStrength] = useState(0.6)
+  const [memoryBusy, setMemoryBusy] = useState(false)
   const isVideo = view === 'video'
   const showPanel = view === 'image' || (isVideo && !!videoStatus?.ready)
 
@@ -245,6 +269,28 @@ export function App() {
     })
   }, [boot])
 
+  // Modelos atuais: lista com o que falta baixar; o progresso de cada download vem pelo mesmo canal da galeria.
+  useEffect(() => {
+    if (!boot) return
+    const load = () =>
+      window.api
+        .imageModels()
+        .then(list => {
+          setImageModels(list)
+          // Sem checkpoint instalado: começa no primeiro modelo atual já baixado.
+          setModel(m => m || (list.find(t => !t.missing) ? TPL + list.find(t => !t.missing)!.name : ''))
+        })
+        .catch(() => {})
+    load()
+    return window.api.onDownload(ev => {
+      if ('received' in ev) setModelDl(d => ({ ...d, [ev.template]: { pct: ev.total ? Math.floor((ev.received / ev.total) * 100) : 0, index: ev.index, count: ev.count } }))
+      else {
+        setModelDl(({ [ev.template]: _, ...rest }) => rest)
+        load()
+      }
+    })
+  }, [boot])
+
   useEffect(() => {
     if (!busy) return
     setElapsed(0)
@@ -254,7 +300,10 @@ export function App() {
 
   const go = (next: View) => transition(() => setView(next))
 
-  const canGenerate = !!boot && !busy && prompt.trim().length > 0 && (isVideo ? !!videoStatus?.ready : !!model)
+  const tplName = model.startsWith(TPL) ? model.slice(TPL.length) : null
+  const tpl = tplName ? imageModels.find(t => t.name === tplName) : undefined
+  const takesImage = tplName ? !!tpl?.img2img : !!model
+  const canGenerate = !!boot && !busy && prompt.trim().length > 0 && (isVideo ? !!videoStatus?.ready : !!model && (!tplName || tpl?.missing === 0))
   const chosenStyle = STYLES.find(s => s.key === style)
   const fmt = FORMATS.find(f => f.key === format)!
   const [outW, outH] = quality === 'draft' ? fmt.size.map(n => snap(n * 0.75)) : fmt.size
@@ -288,11 +337,13 @@ export function App() {
         transition(() => setCurrent(entry))
         return
       }
-      const request: Omit<GenerateParams, 'params'> =
+      const request: Omit<GenerateParams, 'params' | 'image' | 'imageName'> =
         saved?.kind === 'image'
           ? { ...saved.request, seed: null }
           : {
-              model,
+              model: tplName ? '' : model,
+              template: tplName,
+              strength,
               prompt: styled,
               negative,
               format,
@@ -304,7 +355,14 @@ export function App() {
               seed: seed === '' ? null : Number(seed),
               lora: lora ? { name: lora, strength: loraStrength } : null,
             }
-      const entries = await window.api.generate({ ...request, params: { kind: 'image', request, ui } })
+      // Imagem de entrada: a da tela (nova ou reaproveitada) ou, na variação, a mesma do resultado.
+      const own = takesImage ? inImage : null
+      const entries = await window.api.generate({
+        ...request,
+        image: from ? null : (own?.bytes ?? null),
+        imageName: from ? (from.startImage ?? null) : own && !own.bytes ? own.name : null,
+        params: { kind: 'image', request, ui },
+      })
       setHistory(list => [...entries, ...list.filter(e => !entries.some(n => n.file === e.file))])
       transition(() => setCurrent(entries[0]))
     } catch (err) {
@@ -328,7 +386,9 @@ export function App() {
     setNegative(p.request.negative)
     if (p.kind === 'image') {
       const r = p.request
-      setModel(r.model)
+      setModel(r.template ? TPL + r.template : r.model)
+      setStrength(r.strength ?? 0.6)
+      setInImage(entry.startImage ? { url: `frames://input/${encodeURIComponent(entry.startImage)}`, bytes: null, name: entry.startImage } : null)
       setFormat(r.format)
       setQuality(r.quality)
       setSteps(r.steps)
@@ -407,6 +467,38 @@ export function App() {
     if (startImage) URL.revokeObjectURL(startImage.url)
     setStartImage(null)
   }
+  async function pickIn(file: File | undefined) {
+    if (!file) return
+    if (inImage) URL.revokeObjectURL(inImage.url)
+    setInImage({ url: URL.createObjectURL(file), bytes: new Uint8Array(await file.arrayBuffer()), name: file.name })
+  }
+  const clearIn = () => {
+    if (inImage) URL.revokeObjectURL(inImage.url)
+    setInImage(null)
+  }
+
+  // Ajustes: troca o modo de memória (o motor liga de novo nele).
+  async function changeMemory(next: MemorySetting) {
+    if (!boot || memoryBusy || busy || next === boot.memory.setting) return
+    setMemoryBusy(true)
+    setError('')
+    try {
+      setBoot(await window.api.setMemory(next))
+    } catch (err) {
+      setError(message(err))
+    } finally {
+      setMemoryBusy(false)
+    }
+  }
+
+  // Cabe na placa? Download inteiro (modelo, texto e VAE) contra a memória da placa e do PC, os dois lidos do motor e do sistema.
+  const fitOf = (bytes: number) => {
+    if (!boot?.vramGb) return null
+    const need = bytes / 2 ** 30
+    if (need <= boot.vramGb) return { text: `Cabe na placa de ${boot.vramGb} GB`, level: 'ok' }
+    if (need <= boot.vramGb + boot.ramGb / 2) return { text: `Fica lento: maior que a placa de ${boot.vramGb} GB, parte roda na memória do PC`, level: 'slow' }
+    return { text: `Não cabe: pede ${gbs(bytes)}, a placa tem ${boot.vramGb} GB e o PC ${boot.ramGb} GB`, level: 'no' }
+  }
 
   const open = (entry: Entry) => {
     setCurrent(entry)
@@ -415,6 +507,7 @@ export function App() {
 
   const favorites = history.filter(e => e.fav)
   const thumbFor = (m: string) => {
+    if (m.startsWith(TPL)) return `frames://template/${encodeURIComponent(`${m.slice(TPL.length)}-1.webp`)}`
     const made = history.find(e => e.model === m)
     return made ? src(made) : realista
   }
@@ -438,7 +531,7 @@ export function App() {
               <Thumb e={e} style={{ aspectRatio: `${e.width} / ${e.height}` }} />
               <span>{e.prompt}</span>
               <small>
-                {e.width}×{e.height} · {e.steps} passos · seed {e.seed} · {e.seconds}s
+                {e.width}×{e.height}{e.steps ? ` · ${e.steps} passos` : ''} · seed {e.seed} · {e.seconds}s
               </small>
             </button>
           </li>
@@ -485,6 +578,7 @@ export function App() {
           {nav('history', 'Histórico', icons.history)}
           {nav('favorites', 'Favoritos', icons.star)}
           {nav('models', 'Modelos', icons.models)}
+          {nav('settings', 'Ajustes', icons.settings)}
         </nav>
 
         {favorites.length > 0 && (
@@ -594,6 +688,34 @@ export function App() {
             </header>
             {gallery(favorites, 'Marque uma imagem com a estrela e ela fica guardada aqui.')}
           </section>
+        ) : view === 'settings' ? (
+          <section className="page settings">
+            <header>
+              <h1>Ajustes</h1>
+              <span>
+                {boot.gpu} · {boot.vramGb} GB na placa · {boot.ramGb} GB no PC
+              </span>
+            </header>
+            <h2>Memória da placa de vídeo</h2>
+            <div className="modes" role="radiogroup" aria-label="Modo de memória">
+              {MEMORY_MODES.map(m => (
+                <button key={m.key} role="radio" aria-checked={boot.memory.setting === m.key} onClick={() => changeMemory(m.key)} disabled={memoryBusy || busy}>
+                  <b>{m.label}</b>
+                  <small>{m.text}</small>
+                </button>
+              ))}
+            </div>
+            <p className="muted" role="status">
+              {memoryBusy
+                ? 'Ligando o motor de novo no modo escolhido…'
+                : `Em uso agora: ${boot.memory.mode === 'economy' ? 'Economia' : 'Máxima qualidade'}${boot.memory.setting === 'auto' ? `, escolhido pela placa de ${boot.vramGb} GB` : ''}.`}
+            </p>
+            {error && (
+              <p className="error" role="alert">
+                {error}
+              </p>
+            )}
+          </section>
         ) : view === 'models' ? (
           <section className="page">
             <header>
@@ -681,7 +803,8 @@ export function App() {
                   <figcaption>
                     <span className="caption-meta">
                       {current.width}×{current.height}
-                      {current.kind === 'video' && current.duration ? ` · ${current.duration}s de vídeo` : ''} · {current.steps} passos · seed {current.seed} · {current.seconds}s
+                      {current.kind === 'video' && current.duration ? ` · ${current.duration}s de vídeo` : ''}
+                      {current.steps ? ` · ${current.steps} passos` : ''} · seed {current.seed} · {current.seconds}s
                     </span>
                     <button className="btn small" aria-pressed={!!current.fav} onClick={() => toggleFav(current)}>
                       <Icon size={15}>{icons.star}</Icon>
@@ -737,7 +860,11 @@ export function App() {
               />
               <div className="composer-row">
                 <span className="hint">
-                  {chosenStyle ? `Estilo ${chosenStyle.key} acrescenta: ${chosenStyle.add}` : 'Escreva em inglês: este modelo não entende português · Ctrl + Enter'}
+                  {chosenStyle
+                    ? `Estilo ${chosenStyle.key} acrescenta: ${chosenStyle.add}`
+                    : !isVideo && tplName
+                      ? 'Ctrl + Enter gera'
+                      : 'Escreva em inglês: este modelo não entende português · Ctrl + Enter'}
                 </span>
                 {busy ? (
                   <button className="btn" onClick={() => window.api.cancel('create')}>
@@ -889,19 +1016,55 @@ export function App() {
               <label className="model-card">
                 <img src={thumbFor(model)} alt="" />
                 <span>
-                  <b>{model ? modelName(model) : 'Nenhum modelo'}</b>
-                  <small>Imagem · instalado</small>
+                  <b>{tpl ? tpl.title : model && !tplName ? modelName(model) : 'Nenhum modelo'}</b>
+                  <small>{tpl ? `${gbs(tpl.size)} · ${tpl.missing ? 'falta baixar' : 'instalado'}` : 'Imagem · instalado'}</small>
                 </span>
                 <Icon size={14}>
                   <path d="m5 8 5 5 5-5" />
                 </Icon>
                 {/* A lista nativa abre por cima do card: acessível pelo teclado e pelo leitor de tela. */}
                 <select value={model} onChange={e => setModel(e.target.value)} disabled={!boot || busy} aria-label="Modelo">
-                  {boot?.models.map(m => (
-                    <option key={m} value={m}>{modelName(m)}</option>
-                  ))}
+                  {!model && <option value="">Escolha um modelo</option>}
+                  <optgroup label="No computador">
+                    {imageModels
+                      .filter(t => !t.missing)
+                      .map(t => (
+                        <option key={t.name} value={TPL + t.name}>{t.title}</option>
+                      ))}
+                    {boot?.models.map(m => (
+                      <option key={m} value={m}>{modelName(m)}</option>
+                    ))}
+                  </optgroup>
+                  {imageModels.some(t => t.missing) && (
+                    <optgroup label="Para baixar">
+                      {imageModels
+                        .filter(t => t.missing)
+                        .map(t => (
+                          <option key={t.name} value={TPL + t.name}>
+                            {t.title} · {gbs(t.size)}
+                            {fitOf(t.size) ? ` · ${fitOf(t.size)!.text.split(':')[0]}` : ''}
+                          </option>
+                        ))}
+                    </optgroup>
+                  )}
                 </select>
               </label>
+              {tpl && fitOf(tpl.size) && <small className={fitOf(tpl.size)!.level === 'ok' ? undefined : 'warn'}>{fitOf(tpl.size)!.text}.</small>}
+              {tpl && tpl.missing > 0 &&
+                (tplName && tplName in modelDl ? (
+                  <div className="dl" role="progressbar" aria-label={`Baixando ${tpl.title}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={modelDl[tplName].pct}>
+                    <span>
+                      Arquivo {modelDl[tplName].index} de {modelDl[tplName].count} · {modelDl[tplName].pct}%
+                    </span>
+                    <i style={{ width: `${modelDl[tplName].pct}%` }} />
+                    <button className="btn small" onClick={() => window.api.cancelDownload(tplName)}>Cancelar</button>
+                  </div>
+                ) : (
+                  <button className="btn small" onClick={() => tplName && window.api.download(tplName).catch(err => setError(message(err)))}>
+                    <Icon size={15}>{icons.download}</Icon>
+                    Baixar {gbs(tpl.size)}
+                  </button>
+                ))}
             </div>
 
             <fieldset className="field">
@@ -930,13 +1093,15 @@ export function App() {
               )}
             </fieldset>
 
-            <label className="field">
-              <span>
-                Passos <output>{steps}</output>
-              </span>
-              <input type="range" min={10} max={50} value={steps} onChange={e => setSteps(Number(e.target.value))} disabled={busy} style={fill(steps, 10, 50)} />
-              <small>Mais passos, mais detalhe e mais tempo.</small>
-            </label>
+            {!tplName && (
+              <label className="field">
+                <span>
+                  Passos <output>{steps}</output>
+                </span>
+                <input type="range" min={10} max={50} value={steps} onChange={e => setSteps(Number(e.target.value))} disabled={busy} style={fill(steps, 10, 50)} />
+                <small>Mais passos, mais detalhe e mais tempo.</small>
+              </label>
+            )}
 
             <fieldset className="field">
               <legend>
@@ -950,16 +1115,48 @@ export function App() {
                 ))}
               </div>
             </fieldset>
+
+            {takesImage && (
+              <div className="field">
+                <span>Imagem de entrada</span>
+                {inImage ? (
+                  <>
+                    <div className="start-img">
+                      <img src={inImage.url} alt="Imagem de entrada" />
+                      <button className="btn small" onClick={clearIn} disabled={busy}>Remover</button>
+                    </div>
+                    <span className="sub">
+                      Força <output>{Math.round(strength * 100)}%</output>
+                    </span>
+                    <input type="range" min={5} max={100} value={Math.round(strength * 100)} onChange={e => setStrength(Number(e.target.value) / 100)} disabled={busy} style={fill(strength * 100, 5, 100)} aria-label="Força da mudança" />
+                    <small>Baixa mantém a imagem; alta muda quase tudo.</small>
+                  </>
+                ) : (
+                  <>
+                    <label className="btn small file">
+                      <Icon size={15}>{icons.image}</Icon>
+                      Escolher imagem
+                      <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy} onChange={e => pickIn(e.target.files?.[0])} />
+                    </label>
+                    <small>Opcional. O modelo parte dela em vez de partir do zero.</small>
+                  </>
+                )}
+              </div>
+            )}
           </>
         ) : (
           <>
-            <label className="field">
-              <span>
-                Fidelidade ao texto (CFG) <output>{cfg.toFixed(1).replace('.', ',')}</output>
-              </span>
-              <input type="range" min={1} max={15} step={0.5} value={cfg} onChange={e => setCfg(Number(e.target.value))} disabled={busy} style={fill(cfg, 1, 15)} />
-              <small>Alto segue o texto à risca; baixo dá mais liberdade ao modelo.</small>
-            </label>
+            {tplName ? (
+              <p className="muted">Passos, CFG e amostrador vêm do fluxo deste modelo. Para mexer neles, abra o fluxo na aba Fluxo.</p>
+            ) : (
+              <label className="field">
+                <span>
+                  Fidelidade ao texto (CFG) <output>{cfg.toFixed(1).replace('.', ',')}</output>
+                </span>
+                <input type="range" min={1} max={15} step={0.5} value={cfg} onChange={e => setCfg(Number(e.target.value))} disabled={busy} style={fill(cfg, 1, 15)} />
+                <small>Alto segue o texto à risca; baixo dá mais liberdade ao modelo.</small>
+              </label>
+            )}
 
             <div className="field">
               <span>Seed</span>
@@ -972,45 +1169,49 @@ export function App() {
               <small>O mesmo número repete a mesma imagem.</small>
             </div>
 
-            <label className="field">
-              <span>Amostrador</span>
-              <select value={sampler} onChange={e => setSampler(e.target.value)} disabled={busy}>
-                {boot?.samplers.map(s => (
-                  <option key={s} value={s}>{SAMPLER_NAMES[s] ?? s}</option>
-                ))}
-              </select>
-              <small>O método que transforma ruído em imagem. Equilibrado serve para quase tudo.</small>
-            </label>
-
-            <div className="field">
-              <span>LoRA</span>
-              {boot?.loras.length ? (
-                <>
-                  <select value={lora} onChange={e => setLora(e.target.value)} disabled={busy} aria-label="LoRA">
-                    <option value="">Nenhum</option>
-                    {boot.loras.map(l => (
-                      <option key={l} value={l}>{modelName(l)}</option>
+            {!tplName && (
+              <>
+                <label className="field">
+                  <span>Amostrador</span>
+                  <select value={sampler} onChange={e => setSampler(e.target.value)} disabled={busy}>
+                    {boot?.samplers.map(s => (
+                      <option key={s} value={s}>{SAMPLER_NAMES[s] ?? s}</option>
                     ))}
                   </select>
-                  {lora && (
+                  <small>O método que transforma ruído em imagem. Equilibrado serve para quase tudo.</small>
+                </label>
+
+                <div className="field">
+                  <span>LoRA</span>
+                  {boot?.loras.length ? (
                     <>
-                      <span className="sub">
-                        Força <output>{loraStrength.toFixed(2).replace('.', ',')}</output>
-                      </span>
-                      <input type="range" min={0} max={2} step={0.05} value={loraStrength} onChange={e => setLoraStrength(Number(e.target.value))} disabled={busy} style={fill(loraStrength, 0, 2)} aria-label="Força do LoRA" />
+                      <select value={lora} onChange={e => setLora(e.target.value)} disabled={busy} aria-label="LoRA">
+                        <option value="">Nenhum</option>
+                        {boot.loras.map(l => (
+                          <option key={l} value={l}>{modelName(l)}</option>
+                        ))}
+                      </select>
+                      {lora && (
+                        <>
+                          <span className="sub">
+                            Força <output>{loraStrength.toFixed(2).replace('.', ',')}</output>
+                          </span>
+                          <input type="range" min={0} max={2} step={0.05} value={loraStrength} onChange={e => setLoraStrength(Number(e.target.value))} disabled={busy} style={fill(loraStrength, 0, 2)} aria-label="Força do LoRA" />
+                        </>
+                      )}
                     </>
+                  ) : (
+                    <div className="inline-empty">
+                      <small>Nenhum LoRA instalado.</small>
+                      <button className="btn small" onClick={() => window.api.openModelsFolder('loras')}>
+                        <Icon size={15}>{icons.folder}</Icon>
+                        Abrir pasta
+                      </button>
+                    </div>
                   )}
-                </>
-              ) : (
-                <div className="inline-empty">
-                  <small>Nenhum LoRA instalado.</small>
-                  <button className="btn small" onClick={() => window.api.openModelsFolder('loras')}>
-                    <Icon size={15}>{icons.folder}</Icon>
-                    Abrir pasta
-                  </button>
                 </div>
-              )}
-            </div>
+              </>
+            )}
 
             <label className="field">
               <span>Evitar</span>
