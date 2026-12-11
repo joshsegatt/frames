@@ -159,7 +159,7 @@ export function rollbackEngine(home) {
  * @param {string[]} args
  * @param {{ log: (line: string) => void, env?: NodeJS.ProcessEnv }} opts
  */
-function run(cmd, args, { log, env }) {
+export function run(cmd, args, { log, env }) {
   return new Promise((resolve, reject) => {
     log(`> ${cmd} ${args.join(' ')}`)
     const child = spawn(cmd, args, { env, windowsHide: true })
@@ -182,7 +182,7 @@ const has = cmd =>
   })
 
 // O tar do Windows (bsdtar) abre zip; o do Git, que às vezes vem antes no PATH, não.
-const tar = () => (process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar')
+export const tar = () => (process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar')
 
 /** @param {string} url @param {string} file @param {(line: string) => void} log */
 async function fetchTo(url, file, log) {

@@ -22,7 +22,7 @@ import {
 import '@xyflow/react/dist/base.css'
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { txt2img } from '../../engine/client.mjs'
-import type { Entry } from '../frames'
+import type { Entry, ExtensionInfo } from '../frames'
 import {
   activeInputs,
   compatible,
@@ -460,7 +460,14 @@ function Icon({ d }: { d: string }) {
 }
 
 type Incoming = { key: number; name: string; json: unknown } | null
-type EditorProps = { catalog: Catalog; models: string[]; onSaved: (entries: Entry[]) => void; incoming: Incoming; onIncomingDone: () => void }
+type EditorProps = {
+  catalog: Catalog
+  models: string[]
+  onSaved: (entries: Entry[]) => void
+  incoming: Incoming
+  onIncomingDone: () => void
+  onNeedExtension: (id: string) => void
+}
 type Run = { id: string; label: string; state: 'waiting' | 'running' | 'done' | 'error' | 'canceled'; progress?: { done: number; total: number }; text?: string }
 type Snapshot = { nodes: AnyNode[]; edges: Edge[] }
 
@@ -468,7 +475,7 @@ type Snapshot = { nodes: AnyNode[]; edges: Edge[] }
 const UNTIL = 'frames_ate_aqui'
 const HISTORY = 100
 
-function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorProps) {
+function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExtension }: EditorProps) {
   const initial = useMemo(() => loadFlow(catalog, models), [catalog, models])
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>([...toGroups(initial.groups), ...toNodes(initial.nodes)])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(styled(catalog, toNodes(initial.nodes), initial.edges))
@@ -477,6 +484,8 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
   const [dragging, setDragging] = useState(false)
   const [runs, setRuns] = useState<Run[]>([])
   const [note, setNote] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null)
+  // Extensões da lista do Frames que trazem nós que faltam no fluxo aberto.
+  const [needs, setNeeds] = useState<ExtensionInfo[]>([])
   const flow = useReactFlow()
   const wrap = useRef<HTMLDivElement>(null)
 
@@ -698,6 +707,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
   const resetFlow = () => {
     show(defaultFlow(catalog, models), UNTITLED)
     setNote(null)
+    setNeeds([])
   }
 
   // Abre um fluxo já lido (arquivo, imagem ou fluxo pronto da galeria).
@@ -705,9 +715,12 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
     try {
       const got: Imported = importFlow(json, catalog)
       show(got, flowName)
+      const missing = [...new Set(got.nodes.map(n => n.type).filter(t => !(t in catalog)))]
+      setNeeds([])
+      if (missing.length) window.api.extensionsFor(missing).then(setNeeds).catch(() => {})
       // Sem o nome do motor na tela: o formato é dito pelo tipo de arquivo.
       const from = { frames: 'Fluxo do Frames', comfy: 'Fluxo importado', 'comfy-api': 'Fluxo importado (formato de API)' }[got.kind]
-      setNote({ kind: got.warnings.some(w => /não tem/.test(w)) ? 'error' : 'ok', text: [`${from} aberto: ${got.nodes.length} nós.`, ...got.warnings].join(' ') })
+      setNote({ kind: got.warnings.some(w => /não tem/.test(w)) ? 'error' : 'ok', text: [`${from} aberto: ${got.nodes.length} ${got.nodes.length === 1 ? 'nó' : 'nós'}.`, ...got.warnings].join(' ') })
     } catch (err) {
       setNote({ kind: 'error', text: message(err) })
     }
@@ -1006,6 +1019,21 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
           </section>
         )}
 
+        {needs.length > 0 && (
+          <div className="flow-need" role="alert">
+            {needs.map(x => (
+              <p key={x.id}>
+                <span>
+                  Este fluxo precisa da extensão <b>{x.title}</b>
+                  {x.installed ? ', que está desligada.' : '.'}
+                </span>
+                <button className="btn small primary" onClick={() => onNeedExtension(x.id)}>
+                  {x.installed ? 'Ligar' : 'Instalar'}
+                </button>
+              </p>
+            ))}
+          </div>
+        )}
         {note && (
           <p className="flow-note" data-kind={note.kind} role={note.kind === 'error' ? 'alert' : 'status'}>
             {note.text}
@@ -1036,7 +1064,7 @@ function ancestors(id: string, edges: Edge[]) {
   return seen
 }
 
-export const FlowEditor = memo(function FlowEditor({ models, onSaved, incoming, onIncomingDone }: Omit<EditorProps, 'catalog'>) {
+export const FlowEditor = memo(function FlowEditor({ models, onSaved, incoming, onIncomingDone, onNeedExtension }: Omit<EditorProps, 'catalog'>) {
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -1055,7 +1083,7 @@ export const FlowEditor = memo(function FlowEditor({ models, onSaved, incoming, 
     )
   return (
     <ReactFlowProvider>
-      <Editor catalog={catalog} models={models} onSaved={onSaved} incoming={incoming} onIncomingDone={onIncomingDone} />
+      <Editor catalog={catalog} models={models} onSaved={onSaved} incoming={incoming} onIncomingDone={onIncomingDone} onNeedExtension={onNeedExtension} />
     </ReactFlowProvider>
   )
 })

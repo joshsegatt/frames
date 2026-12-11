@@ -9,10 +9,11 @@ import retrato from './assets/styles/retrato.jpg'
 import { FlowEditor } from './flow/FlowEditor'
 import { Galaxy } from './Galaxy'
 import { Templates } from './Templates'
+import { Extensions } from './Extensions'
 import { VIDEO_SIZES } from '../engine/video.mjs'
 import type { BootInfo, Entry, GenerateParams, ImageModel, MemorySetting, SavedParams, Status, VideoParams, VideoStatus } from './frames'
 
-type View = 'image' | 'video' | 'flow' | 'history' | 'favorites' | 'models' | 'templates' | 'settings'
+type View = 'image' | 'video' | 'flow' | 'history' | 'favorites' | 'models' | 'templates' | 'settings' | 'extensions'
 
 const FORMATS = [
   { key: '16:9', label: 'Widescreen', w: 18, h: 10, size: [1344, 768] },
@@ -154,6 +155,7 @@ const icons = {
   ),
   check: <path d="m5 10.5 3 3 7-7" />,
   download: <path d="M10 3.5v9M6 9l4 4 4-4M4 16.5h12" />,
+  puzzle: <path d="M8 3.5a1.5 1.5 0 0 1 3 0V5h3.5a1 1 0 0 1 1 1v3.5H14a1.5 1.5 0 0 0 0 3h1.5V16a1 1 0 0 1-1 1H11v-1.5a1.5 1.5 0 0 0-3 0V17H4.5a1 1 0 0 1-1-1v-3.5H5a1.5 1.5 0 0 0 0-3H3.5V6a1 1 0 0 1 1-1H8z" />,
   settings: (
     <>
       <path d="M4 6h7M15 6h1M4 14h1M9 14h7" />
@@ -222,6 +224,8 @@ export function App() {
   const [inImage, setInImage] = useState<{ url: string; bytes: Uint8Array | null; name: string } | null>(null)
   const [strength, setStrength] = useState(0.6)
   const [memoryBusy, setMemoryBusy] = useState(false)
+  // Extensão para abrir em destaque na tela Extensões (vinda do editor: "este fluxo precisa da extensão X").
+  const [extFocus, setExtFocus] = useState<string | null>(null)
   const isVideo = view === 'video'
   const showPanel = view === 'image' || (isVideo && !!videoStatus?.ready)
 
@@ -301,6 +305,10 @@ export function App() {
   const go = (next: View) => transition(() => setView(next))
   // Funções estáveis para o editor de nós: prévia ou rodapé que mudam aqui não redesenham o editor.
   const clearIncoming = useCallback(() => setIncoming(null), [])
+  const needExtension = useCallback((id: string) => {
+    setExtFocus(id)
+    transition(() => setView('extensions'))
+  }, [])
   const addSaved = useCallback((entries: Entry[]) => setHistory(list => [...entries, ...list.filter(e => !entries.some(n => n.file === e.file))]), [])
 
   const tplName = model.startsWith(TPL) ? model.slice(TPL.length) : null
@@ -581,6 +589,7 @@ export function App() {
           {nav('history', 'Histórico', icons.history)}
           {nav('favorites', 'Favoritos', icons.star)}
           {nav('models', 'Modelos', icons.models)}
+          {nav('extensions', 'Extensões', icons.puzzle)}
           {nav('settings', 'Ajustes', icons.settings)}
         </nav>
 
@@ -639,6 +648,7 @@ export function App() {
             incoming={incoming}
             onIncomingDone={clearIncoming}
             onSaved={addSaved}
+            onNeedExtension={needExtension}
           />
         ) : view === 'templates' ? (
           <Templates onOpen={openTemplate} />
@@ -691,6 +701,8 @@ export function App() {
             </header>
             {gallery(favorites, 'Marque uma imagem com a estrela e ela fica guardada aqui.')}
           </section>
+        ) : view === 'extensions' ? (
+          <Extensions boot={boot} onBoot={setBoot} focus={extFocus} onFocusDone={() => setExtFocus(null)} />
         ) : view === 'settings' ? (
           <section className="page settings">
             <header>

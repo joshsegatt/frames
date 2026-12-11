@@ -83,7 +83,8 @@ export async function startEngine({ home = framesHome(), log = console.log, extr
   // Primeira subida importa o PyTorch e pode levar minutos em disco frio.
   const deadline = Date.now() + 5 * 60_000
   while (Date.now() < deadline) {
-    if (exited) throw new Error(`O motor fechou ao iniciar:\n${tail}`)
+    // exited: o processo fechou sozinho (diferente de demorar); o modo seguro das extensões só age neste caso.
+    if (exited) throw Object.assign(new Error(`O motor fechou ao iniciar:\n${tail}`), { exited: true })
     try {
       if ((await fetch(`${url}/system_stats`)).ok) return { url, stop }
     } catch { /* ainda subindo */ }
