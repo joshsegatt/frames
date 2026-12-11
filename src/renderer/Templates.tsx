@@ -84,6 +84,10 @@ export function Templates({ boot, onUse, onNodes, onExtension }: Props) {
   if (error) return <p className="muted">Não consegui ler os fluxos prontos: {error}</p>
 
   const fitting = (list ?? []).filter(t => fit(t)?.level === 'ok').length
+  // Vitrine: até 3 fluxos já baixados que abrem no modo simples, em capa grande (só sem busca nem filtro).
+  const featured = !query && !objective ? (list ?? []).filter(t => t.app && t.thumb && t.models.every(m => m.installed)).slice(0, 3) : []
+  // Capa de cada objetivo: o primeiro fluxo dele que tem imagem.
+  const cover = (key: Template['objective'] | '') => (list ?? []).find(t => (!key || t.objective === key) && t.thumb)?.thumb ?? undefined
   return (
     <section className="page templates">
       <header>
@@ -105,13 +109,29 @@ export function Templates({ boot, onUse, onNodes, onExtension }: Props) {
       <div className="chips" role="group" aria-label="Objetivo">
         {OBJECTIVES.map(o => (
           <button key={o.key || 'todos'} aria-pressed={objective === o.key} onClick={() => setObjective(o.key)}>
+            {cover(o.key) && <img className="chip-thumb" src={cover(o.key)} alt="" />}
             {o.label} <span className="chip-count">{counts[o.key] ?? 0}</span>
           </button>
         ))}
       </div>
 
+      {featured.length > 0 && (
+        <section className="tpl-featured" aria-label="Prontos para usar">
+          {featured.map(t => (
+            <button key={t.name} className="feature" onClick={() => onUse(t.name)} aria-label={`Usar ${t.title}`}>
+              <img src={t.thumb!} alt="" />
+              <i className="feature-badge">Pronto</i>
+              <span>
+                <b>{t.title}</b>
+                <em>{t.summary}</em>
+              </span>
+            </button>
+          ))}
+        </section>
+      )}
+
       <ul className="tpl-grid">
-        {shown.map(t => {
+        {shown.filter(t => !featured.includes(t)).map(t => {
           const missing = t.models.filter(m => !m.installed)
           const p = progress[t.name]
           const pct = p?.total ? Math.floor((p.received / p.total) * 100) : 0

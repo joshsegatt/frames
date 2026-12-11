@@ -23,6 +23,18 @@ import {
   type NodeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/base.css'
+import {
+  ArrowClockwise,
+  ArrowCounterClockwise,
+  ArrowsCounterClockwise,
+  CornersOut,
+  FloppyDisk,
+  FolderOpen,
+  Minus,
+  Play,
+  Plus,
+  type Icon as PhosphorIcon,
+} from '@phosphor-icons/react'
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { txt2img } from '../../engine/client.mjs'
 import type { Entry, ExtensionInfo } from '../frames'
@@ -461,12 +473,9 @@ function Palette({ catalog, onPick, onClose }: { catalog: Catalog; onPick: (def:
   )
 }
 
-function Icon({ d }: { d: string }) {
-  return (
-    <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  )
+// Mesma família de ícones do resto do app (Phosphor, duotone).
+function Icon({ of: Glyph }: { of: PhosphorIcon }) {
+  return <Glyph size={17} weight="duotone" aria-hidden="true" />
 }
 
 type Incoming = { key: number; name: string; json: unknown } | null
@@ -487,16 +496,16 @@ function ZoomControls() {
   return (
     <div className="flow-zoom" role="group" aria-label="Zoom">
       <button className="btn icon" onClick={() => flow.zoomOut({ duration: 200 })} aria-label="Afastar" title="Afastar">
-        <Icon d="M5 10h10" />
+        <Icon of={Minus} />
       </button>
       <button className="flow-zoom-value" onClick={() => flow.zoomTo(1, { duration: 300 })} title="Voltar a 100%" aria-label={`Zoom ${zoom}%. Voltar a 100%`}>
         {zoom}%
       </button>
       <button className="btn icon" onClick={() => flow.zoomIn({ duration: 200 })} aria-label="Aproximar" title="Aproximar">
-        <Icon d="M10 4.5v11M4.5 10h11" />
+        <Icon of={Plus} />
       </button>
       <button className="btn icon" onClick={() => flow.fitView({ ...FIT, duration: 400 })} aria-label="Ajustar à tela" title="Ajustar à tela">
-        <Icon d="M4 8V4h4M12 4h4v4M16 12v4h-4M8 16H4v-4" />
+        <Icon of={CornersOut} />
       </button>
     </div>
   )
@@ -993,26 +1002,26 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
           <input className="flow-name nodrag" value={name} onChange={e => setName(e.target.value.slice(0, 80))} aria-label="Nome do fluxo" spellCheck={false} />
           {/* Janela estreita: os rótulos somem (flow.css) e fica o ícone, com o nome no aria-label e na dica. */}
           <button className="btn" onClick={openFile} title="Abrir (Ctrl+O)" aria-label="Abrir">
-            <Icon d="M3 6a1.5 1.5 0 0 1 1.5-1.5H8L9.5 6h6A1.5 1.5 0 0 1 17 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z" />
+            <Icon of={FolderOpen} />
             <span className="lbl">Abrir</span>
           </button>
           <button className="btn" onClick={saveFile} title="Salvar (Ctrl+S)" aria-label="Salvar">
-            <Icon d="M5 3.5h8l3 3v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1zM7 3.5v4h5v-4M7 16.5v-5h6v5" />
+            <Icon of={FloppyDisk} />
             <span className="lbl">Salvar</span>
           </button>
           <span className="flow-sep" />
           <button className="btn icon" onClick={undo} title="Desfazer (Ctrl+Z)" aria-label="Desfazer">
-            <Icon d="M7.5 7.5H13a3.5 3.5 0 0 1 0 7h-2M7.5 7.5 10 5M7.5 7.5 10 10" />
+            <Icon of={ArrowCounterClockwise} />
           </button>
           <button className="btn icon" onClick={redo} title="Refazer (Ctrl+Y)" aria-label="Refazer">
-            <Icon d="M12.5 7.5H7a3.5 3.5 0 0 0 0 7h2M12.5 7.5 10 5M12.5 7.5 10 10" />
+            <Icon of={ArrowClockwise} />
           </button>
           <button className="btn" onClick={() => openPalette()} title="Adicionar nó (/)" aria-label="Adicionar nó">
-            <Icon d="M10 4.5v11M4.5 10h11" />
+            <Icon of={Plus} />
             <span className="lbl">Adicionar nó</span>
           </button>
           <button className="btn" onClick={resetFlow} title="Troca pelo fluxo padrão (dá para desfazer)" aria-label="Fluxo padrão">
-            <Icon d="M4 10a6 6 0 1 0 1.8-4.3M4 4v3.5h3.5" />
+            <Icon of={ArrowsCounterClockwise} />
             <span className="lbl">Fluxo padrão</span>
           </button>
         </div>
@@ -1024,9 +1033,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
             </button>
           )}
           <button className="btn primary" onClick={() => run()} title="Executar (Ctrl+Enter). Dá para executar de novo enquanto roda: entra na fila.">
-            <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
-              <path d="M6.5 4.5v11l9-5.5z" fill="currentColor" />
-            </svg>
+            <Play size={18} weight="fill" aria-hidden="true" />
             {active.length ? `Executar · ${active.length} na fila` : 'Executar'}
           </button>
         </div>

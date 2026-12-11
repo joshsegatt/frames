@@ -1,0 +1,14 @@
+{
+  "vitrine-1": {
+    "origin": "Gerada pelo motor do Frames (Z-Image-Turbo Int8, 16:9, 8 passos, seed 2101)",
+    "prompt": "abstract 3D render, glossy black glass rectangular frames floating in a pitch black void, receding in perspective, a single thin orange rim light tracing the frame edges, faint floor reflection, deep black background, minimal luxury product render, sharp clean geometry"
+  },
+  "vitrine-2": {
+    "origin": "Gerada pelo motor do Frames (Z-Image-Turbo Int8, 16:9, 8 passos, seed 2102)",
+    "prompt": "an astronaut standing on a black sand beach under a massive ringed planet at dusk, waves glowing softly, cinematic wide shot, epic scale, anamorphic film still"
+  },
+  "vitrine-3": {
+    "origin": "Gerada pelo motor do Frames (Z-Image-Turbo Int8, 16:9, 8 passos, seed 2103)",
+    "prompt": "a vintage red sports car on a winding coastal cliff road at sunset, golden rim light, ocean mist, cinematic, ultra detailed, automotive photography"
+  }
+}

@@ -226,6 +226,12 @@ h2 {
 .nav-item[aria-current] svg {
   color: var(--accent);
 }
+/* Duotone: a camada suave do ícone acende em laranja no que está ativo. */
+.nav-item[aria-current] svg [opacity],
+.app > .top .tabs button[aria-pressed='true'] svg [opacity] {
+  fill: var(--accent);
+  opacity: 0.45;
+}
 
 .side-list {
   display: grid;
@@ -414,6 +420,31 @@ h2 {
   overflow-y: auto;
 }
 
+/* Gerando: uma luz laranja percorre a borda do palco. */
+@property --spin {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+.stage[data-busy]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  padding: 1.5px;
+  border-radius: inherit;
+  background: conic-gradient(from var(--spin), transparent 0 72%, rgb(255 106 26 / 0.15) 80%, rgb(255 106 26 / 0.95) 92%, transparent 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: spin 3.2s linear infinite;
+  pointer-events: none;
+}
+@keyframes spin {
+  to {
+    --spin: 360deg;
+  }
+}
 .stage {
   position: relative;
   flex: none;
@@ -444,6 +475,35 @@ h2 {
   object-fit: cover;
   object-position: 62% 45%;
   animation: reveal 1s var(--ease);
+}
+/* Vitrine de abertura: as artes se sucedem com um zoom lento (com movimento reduzido, fica a primeira). */
+.hero .slide {
+  opacity: 0;
+  animation: vitrine calc(var(--n) * 7s) linear infinite;
+  animation-delay: calc(var(--i) * 7s);
+}
+.hero .slide:first-of-type {
+  opacity: 1;
+}
+@keyframes vitrine {
+  0% {
+    opacity: 0;
+    transform: scale(1);
+  }
+  6% {
+    opacity: 1;
+  }
+  33% {
+    opacity: 1;
+  }
+  40% {
+    opacity: 0;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.08);
+  }
 }
 .hero::after {
   content: '';
@@ -644,7 +704,14 @@ h2 {
   object-fit: contain;
   border-radius: var(--r-m);
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 30px 70px rgb(0 0 0 / 0.8);
-  animation: reveal 0.7s var(--ease);
+  animation: reveal-result 1.1s var(--ease);
+}
+/* O resultado chega: sai do desfoque com um clarão curto. */
+@keyframes reveal-result {
+  from {
+    filter: blur(18px) brightness(1.6) saturate(0.6);
+    transform: scale(1.03);
+  }
 }
 @keyframes reveal {
   from {
@@ -877,15 +944,22 @@ h2 {
   justify-content: space-between;
 }
 
+/* Vitrine de estilos: faixa que corre de lado, cards altos com arte de estúdio. */
 .cards {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 10px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(176px, 1fr);
+  gap: 12px;
+  padding: 4px 2px 16px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
 }
 .card {
   position: relative;
-  aspect-ratio: 5 / 4;
-  border-radius: var(--r-m);
+  aspect-ratio: 4 / 5;
+  scroll-snap-align: start;
+  border-radius: var(--r-l);
   overflow: hidden;
   background: var(--s1);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08), 0 10px 24px rgb(0 0 0 / 0.6);
@@ -897,7 +971,21 @@ h2 {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform 0.6s var(--ease);
+  transition: transform 1.4s var(--ease);
+}
+/* Reflexo que atravessa o card ao passar o mouse. */
+.card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(115deg, transparent 35%, rgb(255 255 255 / 0.14) 50%, transparent 65%);
+  translate: -120% 0;
+  pointer-events: none;
+}
+.card:hover:not(:disabled)::after {
+  translate: 120% 0;
+  transition: translate 1.1s var(--ease);
 }
 .card::before {
   content: '';
@@ -911,24 +999,45 @@ h2 {
 .card span {
   position: absolute;
   z-index: 2;
-  left: 12px;
-  right: 12px;
-  bottom: 10px;
+  left: 14px;
+  right: 14px;
+  bottom: 13px;
+  display: grid;
+  gap: 3px;
+  text-align: left;
+}
+.card span b {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  text-align: left;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+/* O que o estilo faz: aparece ao passar o mouse, no foco do teclado e no escolhido. */
+.card span small {
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0;
+  translate: 0 6px;
+  transition: opacity 0.35s var(--ease), translate 0.35s var(--ease);
+}
+.card:hover span small,
+.card:focus-visible span small,
+.card[aria-pressed='true'] span small {
+  opacity: 1;
+  translate: 0;
 }
 .card span svg {
   color: var(--accent);
 }
 .card:hover:not(:disabled) {
-  transform: translateY(-3px);
+  transform: translateY(-4px);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 22px 44px rgb(0 0 0 / 0.75);
 }
 .card:hover:not(:disabled) img {
-  transform: scale(1.06);
+  transform: scale(1.08);
 }
 .card[aria-pressed='true'] {
   box-shadow: 0 0 0 2px var(--accent), 0 12px 30px rgb(255 106 26 / 0.18);
@@ -1354,14 +1463,6 @@ input[type='range']::-webkit-slider-thumb {
   box-shadow: 0 2px 6px rgb(0 0 0 / 0.7), 0 0 0 3px rgb(255 106 26 / 0.15);
 }
 
-@media (max-width: 1400px) {
-  .cards {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .card {
-    aspect-ratio: 16 / 9;
-  }
-}
 
 @media (max-width: 1240px) {
   .app {
@@ -1403,9 +1504,6 @@ input[type='range']::-webkit-slider-thumb {
     max-height: none;
     margin: 0;
     overflow: visible;
-  }
-  .cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1478,7 +1576,7 @@ input[type='range']::-webkit-slider-thumb {
 
 .tpl-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(256px, 1fr));
   gap: 14px;
 }
 .tpl {
@@ -1496,7 +1594,7 @@ input[type='range']::-webkit-slider-thumb {
 .tpl-thumb {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 4 / 3;
   cursor: pointer;
   display: grid;
   place-items: center;
@@ -1885,4 +1983,123 @@ input[type='range']::-webkit-slider-thumb {
 }
 .model-row .tpl-progress {
   flex: 0 0 200px;
+}
+
+/* Troca de tela: só a área de trabalho anima (sai rápido, entra subindo e saindo do desfoque). */
+.work {
+  view-transition-name: work;
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+::view-transition-old(work) {
+  animation: 140ms ease-out both vt-out;
+}
+::view-transition-new(work) {
+  animation: 380ms var(--ease) both vt-in;
+}
+@keyframes vt-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes vt-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(6px);
+  }
+}
+
+/* Galeria como loja: vitrine dos prontos para usar, capas grandes, chips com imagem. */
+.tpl-featured {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+}
+.feature {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  border-radius: var(--r-l);
+  overflow: hidden;
+  text-align: left;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08), 0 16px 36px rgb(0 0 0 / 0.65);
+  transition: transform 0.4s var(--ease), box-shadow 0.4s var(--ease);
+}
+.feature img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 1.4s var(--ease);
+}
+.feature::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--sheen), linear-gradient(0deg, rgb(0 0 0 / 0.9) 0%, rgb(0 0 0 / 0.2) 55%, transparent 75%);
+}
+.feature span {
+  position: absolute;
+  z-index: 2;
+  left: 18px;
+  right: 18px;
+  bottom: 16px;
+  display: grid;
+  gap: 4px;
+}
+.feature b {
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.feature em {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 13px;
+  font-style: normal;
+}
+.feature-badge {
+  position: absolute;
+  z-index: 2;
+  top: 14px;
+  left: 14px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: rgb(0 0 0 / 0.55);
+  box-shadow: inset 0 0 0 1px rgb(53 208 127 / 0.45);
+  color: var(--ok);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 600;
+}
+.feature:hover {
+  transform: translateY(-4px);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 26px 50px rgb(0 0 0 / 0.75);
+}
+.feature:hover img,
+.tpl:hover .tpl-thumb img {
+  transform: scale(1.07);
+}
+.tpl-thumb img {
+  transition-duration: 1.4s;
+}
+.tpl:hover {
+  box-shadow: var(--slab-shadow), 0 22px 44px rgb(0 0 0 / 0.7);
+}
+.chip-thumb {
+  width: 22px;
+  height: 22px;
+  margin: -3px 2px -3px -8px;
+  border-radius: 50%;
+  object-fit: cover;
+  vertical-align: middle;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.15);
 }

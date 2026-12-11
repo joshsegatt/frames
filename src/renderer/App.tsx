@@ -1,5 +1,33 @@
 import { useCallback, useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
-import heroArt from './assets/hero.jpg'
+import {
+  CaretDown,
+  Check,
+  ClockCounterClockwise,
+  Copy,
+  DiceFive,
+  DotsThree,
+  DownloadSimple,
+  FilmStrip,
+  FolderSimple,
+  Graph,
+  Hash,
+  House,
+  Image as ImageIcon,
+  Play,
+  PuzzlePiece,
+  Queue,
+  SlidersHorizontal,
+  SquaresFour,
+  Stack,
+  Star,
+  Stop,
+  Trash,
+  type Icon as PhosphorIcon,
+  type IconWeight,
+} from '@phosphor-icons/react'
+import vitrine1 from './assets/vitrine/vitrine-1.jpg'
+import vitrine2 from './assets/vitrine/vitrine-2.jpg'
+import vitrine3 from './assets/vitrine/vitrine-3.jpg'
 import arquitetura from './assets/styles/arquitetura.jpg'
 import cinematico from './assets/styles/cinematico.jpg'
 import ilustracao from './assets/styles/ilustracao.jpg'
@@ -27,13 +55,16 @@ const FORMATS = [
 
 // Atalhos de estilo: acrescentam termos ao prompt na hora de gerar. As imagens foram geradas pelo motor (assets/styles/origem.json).
 const STYLES = [
-  { key: 'Foto realista', img: realista, add: 'photorealistic, natural light, 50mm photo, high detail', example: 'a woman reading by a window on a rainy afternoon' },
-  { key: 'Cinemático', img: cinematico, add: 'cinematic still, dramatic lighting, shallow depth of field, film grain', example: 'a lone figure in a long coat on a wet neon street at night' },
-  { key: 'Produto', img: produto, add: 'studio product photo, clean background, softbox lighting, sharp focus', example: 'a matte black wristwatch on a dark stone slab' },
-  { key: 'Retrato', img: retrato, add: 'portrait photo, 85mm lens, soft light, detailed skin', example: 'close portrait of an elderly fisherman with a grey beard' },
-  { key: 'Arquitetura', img: arquitetura, add: 'architectural photography, wide angle, golden hour', example: 'a concrete modernist house with large glass windows in a pine forest' },
-  { key: 'Ilustração', img: ilustracao, add: 'digital illustration, clean lines, vibrant colors', example: 'a fox sleeping under a giant mushroom in an autumn forest' },
+  { key: 'Foto realista', hint: 'Luz natural, 50 mm, detalhe alto', img: realista, add: 'photorealistic, natural light, 50mm photo, high detail', example: 'a woman reading by a window on a rainy afternoon' },
+  { key: 'Cinemático', hint: 'Neon, névoa e grão de filme', img: cinematico, add: 'cinematic still, dramatic lighting, shallow depth of field, film grain', example: 'a lone figure in a long coat on a wet neon street at night' },
+  { key: 'Produto', hint: 'Estúdio escuro, luz de recorte', img: produto, add: 'studio product photo, clean background, softbox lighting, sharp focus', example: 'a matte black wristwatch on a dark stone slab' },
+  { key: 'Retrato', hint: '85 mm, pele detalhada', img: retrato, add: 'portrait photo, 85mm lens, soft light, detailed skin', example: 'close portrait of an elderly fisherman with a grey beard' },
+  { key: 'Arquitetura', hint: 'Hora dourada, grande angular', img: arquitetura, add: 'architectural photography, wide angle, golden hour', example: 'a concrete modernist house with large glass windows in a pine forest' },
+  { key: 'Ilustração', hint: 'Traço limpo, cores vivas', img: ilustracao, add: 'digital illustration, clean lines, vibrant colors', example: 'a fox sleeping under a giant mushroom in an autumn forest' },
 ]
+
+// Vitrine de abertura: artes geradas pelo próprio motor (assets/vitrine/origem.json), em sequência lenta.
+const VITRINE = [vitrine1, vitrine2, vitrine3]
 
 const VIDEO_FORMATS = [
   { key: '16:9', label: 'Widescreen', w: 18, h: 10 },
@@ -121,95 +152,35 @@ const transition = (fn: () => void) => {
   else fn()
 }
 
-function Icon({ children, size = 18 }: { children: ReactNode; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {children}
-    </svg>
-  )
+// Ícones: uma família só (Phosphor, duotone). A camada suave do duotone ganha o laranja nos itens ativos (styles.css).
+function Icon({ children: Glyph, size = 18, weight = 'duotone' }: { children: PhosphorIcon; size?: number; weight?: IconWeight }) {
+  return <Glyph size={size} weight={weight} aria-hidden="true" />
 }
 
 const icons = {
-  home: <path d="M3.5 9 10 3.5 16.5 9v6.5a1 1 0 0 1-1 1H12v-4.5H8v4.5H4.5a1 1 0 0 1-1-1z" />,
-  history: (
-    <>
-      <path d="M3.5 10a6.5 6.5 0 1 0 2-4.7L3.5 7" />
-      <path d="M3.5 3.5V7H7M10 6.5V10l2.5 1.5" />
-    </>
-  ),
-  grid: (
-    <>
-      <rect x="3.5" y="3.5" width="5.5" height="5.5" rx="1.5" />
-      <rect x="11" y="3.5" width="5.5" height="5.5" rx="1.5" />
-      <rect x="3.5" y="11" width="5.5" height="5.5" rx="1.5" />
-      <rect x="11" y="11" width="5.5" height="5.5" rx="1.5" />
-    </>
-  ),
-  star: <path d="m10 3 2.1 4.3 4.7.7-3.4 3.3.8 4.7L10 13.8 5.8 16l.8-4.7L3.2 8l4.7-.7z" />,
-  models: (
-    <>
-      <path d="m10 3 7 3.5-7 3.5-7-3.5z" />
-      <path d="m3 10 7 3.5 7-3.5M3 13.5 10 17l7-3.5" />
-    </>
-  ),
-  image: (
-    <>
-      <rect x="3" y="4" width="14" height="12" rx="2.5" />
-      <path d="m3.5 14 4-4 3 3 2-2 4 4" />
-      <circle cx="13" cy="8" r="1" />
-    </>
-  ),
-  video: (
-    <>
-      <rect x="3" y="4.5" width="14" height="11" rx="2.5" />
-      <path d="m8.5 8 3.5 2-3.5 2z" />
-    </>
-  ),
-  flow: (
-    <>
-      <rect x="2.5" y="4" width="6" height="5" rx="1.5" />
-      <rect x="11.5" y="11" width="6" height="5" rx="1.5" />
-      <path d="M8.5 6.5h2a2 2 0 0 1 2 2V11" />
-    </>
-  ),
-  queue: <path d="M4 5.5h12M4 10h12M4 14.5h7" />,
-  folder: <path d="M3 6a1.5 1.5 0 0 1 1.5-1.5H8L9.5 6h6A1.5 1.5 0 0 1 17 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z" />,
-  play: <path d="M6.5 4.5v11l9-5.5z" />,
-  stop: <rect x="5.5" y="5.5" width="9" height="9" rx="2" />,
-  copy: (
-    <>
-      <rect x="7" y="7" width="9.5" height="9.5" rx="2" />
-      <path d="M13 7V5a1.5 1.5 0 0 0-1.5-1.5h-6A1.5 1.5 0 0 0 4 5v6a1.5 1.5 0 0 0 1.5 1.5H7" />
-    </>
-  ),
-  seed: <path d="M7.5 3.5 6 16.5M14 3.5l-1.5 13M3.5 7.5h13M3 12.5h13" />,
-  dice: (
-    <>
-      <rect x="3.5" y="3.5" width="13" height="13" rx="3" />
-      <circle cx="7.5" cy="7.5" r=".9" fill="currentColor" />
-      <circle cx="12.5" cy="12.5" r=".9" fill="currentColor" />
-      <circle cx="10" cy="10" r=".9" fill="currentColor" />
-    </>
-  ),
-  check: <path d="m5 10.5 3 3 7-7" />,
-  more: (
-    <>
-      <circle cx="5" cy="10" r="1.2" fill="currentColor" stroke="none" />
-      <circle cx="10" cy="10" r="1.2" fill="currentColor" stroke="none" />
-      <circle cx="15" cy="10" r="1.2" fill="currentColor" stroke="none" />
-    </>
-  ),
-  trash: <path d="M4 6h12M8 6V4.5h4V6M5.5 6l.8 10a1 1 0 0 0 1 .9h5.4a1 1 0 0 0 1-.9l.8-10M8.5 9v5M11.5 9v5" />,
-  download: <path d="M10 3.5v9M6 9l4 4 4-4M4 16.5h12" />,
-  puzzle: <path d="M8 3.5a1.5 1.5 0 0 1 3 0V5h3.5a1 1 0 0 1 1 1v3.5H14a1.5 1.5 0 0 0 0 3h1.5V16a1 1 0 0 1-1 1H11v-1.5a1.5 1.5 0 0 0-3 0V17H4.5a1 1 0 0 1-1-1v-3.5H5a1.5 1.5 0 0 0 0-3H3.5V6a1 1 0 0 1 1-1H8z" />,
-  settings: (
-    <>
-      <path d="M4 6h7M15 6h1M4 14h1M9 14h7" />
-      <circle cx="13" cy="6" r="2" />
-      <circle cx="7" cy="14" r="2" />
-    </>
-  ),
-}
+  home: House,
+  history: ClockCounterClockwise,
+  grid: SquaresFour,
+  star: Star,
+  models: Stack,
+  image: ImageIcon,
+  video: FilmStrip,
+  flow: Graph,
+  queue: Queue,
+  folder: FolderSimple,
+  play: Play,
+  stop: Stop,
+  copy: Copy,
+  seed: Hash,
+  dice: DiceFive,
+  check: Check,
+  more: DotsThree,
+  trash: Trash,
+  download: DownloadSimple,
+  puzzle: PuzzlePiece,
+  settings: SlidersHorizontal,
+  caret: CaretDown,
+} satisfies Record<string, PhosphorIcon>
 
 // Modelo atual (fluxo pronto) no seletor: "tpl:<nome>"; checkpoint: o nome do arquivo.
 const TPL = 'tpl:'
@@ -299,7 +270,9 @@ export function App() {
   const appActive = !!app && view === app.app
   // Sem resultado escolhido, a tela mostra o último desta aba (o título grande fica só para quem ainda não gerou nada).
   // No modo simples recém-aberto, nada: o palco mostra a capa do fluxo.
-  const current = (isVideo ? shown.video : shown.image) ?? (appActive ? null : (history.find(e => (e.kind === 'video') === isVideo) ?? null))
+  // "?vitrine" no endereço mostra o Início como na primeira vez (o verify usa para provar a vitrine sem mexer no histórico).
+  const firstLook = new URLSearchParams(location.search).has('vitrine')
+  const current = (isVideo ? shown.video : shown.image) ?? (appActive || firstLook ? null : (history.find(e => (e.kind === 'video') === isVideo) ?? null))
   // Trocou o resultado na tela: a confirmação de excluir era do anterior.
   useEffect(() => setConfirmTrash(false), [current?.file])
   const narrow = useNarrow()
@@ -915,9 +888,7 @@ export function App() {
                   <b>{tpl ? tpl.title : model && !tplName ? modelName(model) : 'Nenhum modelo'}</b>
                   <small>{tpl ? `${gbs(tpl.size)} · ${tpl.missing ? 'falta baixar' : 'instalado'}` : 'Imagem · instalado'}</small>
                 </span>
-                <Icon size={14}>
-                  <path d="m5 8 5 5 5-5" />
-                </Icon>
+                <Icon size={14}>{icons.caret}</Icon>
                 {/* A lista nativa abre por cima do card: acessível pelo teclado e pelo leitor de tela. */}
                 <select value={model} onChange={e => setModel(e.target.value)} disabled={!boot || busy} aria-label="Modelo">
                   {!model && <option value="">Escolha um modelo</option>}
@@ -1120,7 +1091,7 @@ export function App() {
       </aside>
   )
 
-  const nav = (key: View, label: string, icon: ReactNode, onClick = () => go(key), active = view === key) => (
+  const nav = (key: View, label: string, icon: PhosphorIcon, onClick = () => go(key), active = view === key) => (
     <button className="nav-item" aria-current={active ? 'page' : undefined} onClick={onClick} aria-label={label} title={label}>
       <Icon>{icon}</Icon>
       <span className="nav-label">{label}</span>
@@ -1359,7 +1330,7 @@ export function App() {
             <p className="sr-only" role="status">
               {busy ? (progress ? `Gerando: ${Math.floor((progress.done / progress.total) * 4) * 25}%` : 'Gerando') : announce}
             </p>
-            <section className="stage">
+            <section className="stage" data-busy={busy || undefined}>
               {busy ? (
                 <div className="running">
                   {!preview && <Galaxy />}
@@ -1466,7 +1437,9 @@ export function App() {
                 </div>
               ) : (
                 <div className="hero">
-                  <img src={heroArt} alt="" />
+                  {VITRINE.map((img, i) => (
+                    <img key={img} src={img} alt="" className="slide" style={{ '--i': i, '--n': VITRINE.length } as CSSProperties} />
+                  ))}
                   <h2>{isVideo ? 'Crie vídeos com IA, no seu computador.' : 'Crie imagens com IA, no seu computador.'}</h2>
                   <p>{isVideo ? 'Descreva a cena e o movimento. Uma imagem inicial no painel vira o primeiro quadro.' : 'Simples para começar. Para montar seu próprio fluxo de nós, use a aba Fluxo.'}</p>
                 </div>
@@ -1501,12 +1474,12 @@ export function App() {
                 </span>
                 {busy ? (
                   <button className="btn" onClick={() => window.api.cancel('create')}>
-                    <Icon>{icons.stop}</Icon>
+                    <Icon weight="fill">{icons.stop}</Icon>
                     Cancelar
                   </button>
                 ) : (
                   <button className="btn primary" onClick={() => generate()} disabled={!canGenerate}>
-                    <Icon>{icons.play}</Icon>
+                    <Icon weight="fill">{icons.play}</Icon>
                     Gerar
                   </button>
                 )}
@@ -1525,8 +1498,11 @@ export function App() {
                   <button key={s.key} className="card" aria-pressed={style === s.key} onClick={() => pickStyle(s.key)} disabled={busy}>
                     <img src={s.img} alt="" />
                     <span>
-                      {style === s.key && <Icon size={14}>{icons.check}</Icon>}
-                      {s.key}
+                      <b>
+                        {style === s.key && <Icon size={14} weight="bold">{icons.check}</Icon>}
+                        {s.key}
+                      </b>
+                      <small>{s.hint}</small>
                     </span>
                   </button>
                 ))}

@@ -38,7 +38,39 @@ try {
   console.log('primeira tela:', JSON.stringify(firstScreen))
   if (firstScreen.recentes && (firstScreen.titulo || !firstScreen.resultado)) throw new Error('Com histórico, o início deveria abrir no último resultado, sem o título grande.')
   await shot('01-inicio')
+  // Visual de estúdio: ícones de uma família só (Phosphor), vitrine de estilos em cards altos que acordam ao passar o mouse.
+  const look = await js(`(() => {
+    const navIcons = [...document.querySelectorAll('.nav-item svg, .app > .top svg')]
+    const cards = [...document.querySelectorAll('.cards .card')].map(c => c.getBoundingClientRect())
+    return { icones: navIcons.length, phosphor: navIcons.filter(s => s.getAttribute('viewBox') === '0 0 256 256').length, cards: cards.length, altos: cards.filter(r => r.height > r.width).length, transicao: getComputedStyle(document.querySelector('.work')).viewTransitionName }
+  })()`)
+  await js(`document.querySelector('.starts').scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  const cardBox = await js(`(() => { const r = document.querySelectorAll('.cards .card')[1].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`)
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cardBox[0], y: cardBox[1] })
+  await sleep(900)
+  look.dicaNoHover = await js(`getComputedStyle(document.querySelectorAll('.cards .card')[1].querySelector('small')).opacity`)
+  await shot('46-vitrine-de-estilos')
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 })
+  await js(`document.querySelector('.work').scrollTo(0, 0)`)
+  console.log('visual:', JSON.stringify(look))
+  if (look.phosphor !== look.icones || look.cards !== 6 || look.altos !== 6 || look.dicaNoHover !== '1' || look.transicao !== 'work') throw new Error('Visual de estúdio incompleto (ícones, vitrine de estilos ou transição).')
+  // Primeira vez: a vitrine de abertura com as artes em sequência (chave ?vitrine, sem mexer no histórico).
+  await js(`history.replaceState(null, '', '?vitrine'); [...document.querySelectorAll('.nav-item')].find(b => b.getAttribute('aria-label') === 'Fluxos prontos').click()`)
+  await sleep(600)
+  await js(`[...document.querySelectorAll('.nav-item')].find(b => b.getAttribute('aria-label') === 'Início').click()`)
+  await sleep(2500)
+  const slides = await js('document.querySelectorAll(".hero .slide").length')
+  await shot('47-primeira-vez')
+  await js(`history.replaceState(null, '', location.pathname); [...document.querySelectorAll('.nav-item')].find(b => b.getAttribute('aria-label') === 'Fluxos prontos').click()`)
+  await sleep(600)
+  await js(`[...document.querySelectorAll('.nav-item')].find(b => b.getAttribute('aria-label') === 'Início').click()`)
+  await sleep(800)
+  console.log('vitrine de abertura:', slides, 'artes')
+  if (slides !== 3) throw new Error('A vitrine de abertura deveria ter as 3 artes.')
   // Teclado: o primeiro Tab cai em "Pular para o campo de texto", e Enter leva ao campo.
+  // Começa do topo da página, como ao abrir o app (o navegador lembra onde a navegação parou: foca o começo do app).
+  await js(`(() => { const a = document.querySelector('.app'); a.tabIndex = -1; a.focus(); a.removeAttribute('tabindex') })()`)
   for (const type of ['rawKeyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
   await sleep(200)
   const firstTab = await js('document.activeElement?.innerText ?? ""')
@@ -67,6 +99,7 @@ try {
   await waitFor('prévia ao vivo da geração', '!!document.querySelector(".running .preview")', 120)
   await sleep(2500) // deixa a prévia ganhar forma
   await shot('02-gerando')
+  if (!(await js('!!document.querySelector(".stage[data-busy]")'))) throw new Error('O palco deveria ganhar a luz de "gerando".')
   const saying = await js('document.querySelector(".sr-only[role=status]")?.innerText ?? ""')
   console.log('leitor de tela durante a geração:', saying)
   if (!/^Gerando(: (0|25|50|75)%)?$/.test(saying)) throw new Error(`Durante a geração o leitor deveria ouvir só "Gerando" e quartos: ${saying}`)
@@ -202,7 +235,7 @@ try {
   const { root } = await cdp('DOM.getDocument')
   const { nodeId } = await cdp('DOM.querySelector', { nodeId: root.nodeId, selector: '.panel input[type=file]' })
   if (!nodeId) throw new Error('Campo de imagem de entrada sumiu.')
-  await cdp('DOM.setFileInputFiles', { nodeId, files: [path.resolve('src/renderer/assets/hero.jpg')] })
+  await cdp('DOM.setFileInputFiles', { nodeId, files: [path.resolve('src/renderer/assets/vitrine/vitrine-3.jpg')] })
   await waitFor('imagem de entrada no painel', '!!document.querySelector(".panel .start-img img")', 10)
   await js(`(() => {
     const r = document.querySelector('.panel input[aria-label="Força da mudança"]')
@@ -301,6 +334,9 @@ try {
     return { emOrdem: r.every((x, i) => i === 0 || r[i - 1] <= x), primeiro: r[0], ggufDicas: document.querySelectorAll('.tpl-hint').length }
   })()`)
   console.log('ordem da galeria:', JSON.stringify(order))
+  const featured = await js(`(() => { const f = [...document.querySelectorAll('.tpl-featured .feature b')].map(b => b.innerText); const grid = [...document.querySelectorAll('.tpl h2')].map(h => h.innerText); return { destaques: f.length, repetidos: f.filter(t => grid.includes(t)).length, chipsComImagem: document.querySelectorAll('.chips .chip-thumb').length } })()`)
+  console.log('vitrine da galeria:', JSON.stringify(featured))
+  if (!featured.destaques || featured.repetidos || featured.chipsComImagem < 5) throw new Error('A galeria deveria abrir com a vitrine dos prontos para usar e chips com imagem.')
   if (!order.emOrdem) throw new Error('A galeria deveria vir em ordem: prontos, cabe, fica lento, não cabe.')
   const allTpl = await js('document.querySelectorAll(".tpl").length')
   await js('[...document.querySelectorAll(".tpl-ready")].find(l => l.innerText.includes("Cabe na minha placa")).querySelector("input").click()')
@@ -367,6 +403,9 @@ try {
     await nav('Fluxos prontos')
     await waitFor('galeria', 'document.querySelectorAll(".tpl").length > 100', 60)
     await js(`(() => {
+      // Pronto para usar fica na vitrine do topo; o resto, na grade.
+      const feature = [...document.querySelectorAll('.tpl-featured .feature')].find(f => f.querySelector('b')?.innerText.startsWith(${JSON.stringify(title)}))
+      if (feature) return feature.click()
       const card = [...document.querySelectorAll('.tpl')].find(c => c.querySelector('h2')?.innerText.startsWith(${JSON.stringify(title)}))
       if (!card) throw new Error('Fluxo pronto sumiu da galeria: ${title}')
       ;[...card.querySelectorAll('.btn')].find(b => b.innerText === 'Usar').click()
