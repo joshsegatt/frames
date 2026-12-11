@@ -21,3 +21,19 @@ test('NVIDIA usa CUDA, mesmo com vídeo integrado AMD', () => {
 test('sem placa conhecida usa o PyTorch padrão', () => {
   assert.deepEqual(torchArgs([]), ['torch', 'torchvision', 'torchaudio'])
 })
+
+test('primeira instalação: avisa falta de espaço e placa sem suporte antes de baixar', async () => {
+  const { checkSetup, NEED_GB } = await import('../src/engine/install.mjs')
+  const GB = 2 ** 30
+  assert.deepEqual(checkSetup({ freeBytes: 200 * GB, drive: 'D:\\', gpus: ['AMD Radeon RX 9070'] }), [])
+  assert.deepEqual(checkSetup({ freeBytes: 200 * GB, drive: 'D:\\', gpus: ['NVIDIA GeForce RTX 4060'] }), [])
+  const tight = checkSetup({ freeBytes: (NEED_GB - 1) * GB, drive: 'C:\\', gpus: ['NVIDIA GeForce RTX 3060'] })
+  assert.deepEqual(tight.map(p => p.kind), ['disk'])
+  assert.match(tight[0].text, /C:\\ tem 24 GB/)
+  // Intel, AMD antiga e PC sem placa: aviso de placa (dá para seguir).
+  for (const gpus of [['Intel(R) UHD Graphics 770'], ['AMD Radeon RX 6800 XT'], []]) {
+    assert.deepEqual(checkSetup({ freeBytes: 200 * GB, drive: 'D:\\', gpus }).map(p => p.kind), ['gpu'])
+  }
+  // Notebook com NVIDIA e vídeo integrado Intel: tem suporte.
+  assert.deepEqual(checkSetup({ freeBytes: 200 * GB, drive: 'D:\\', gpus: ['Intel(R) Iris(R) Xe Graphics', 'NVIDIA GeForce RTX 4050 Laptop GPU'] }), [])
+})

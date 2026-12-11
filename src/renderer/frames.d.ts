@@ -38,6 +38,8 @@ export interface ImageModel {
   img2img: boolean
 }
 
+export type UpdateState = { state: 'downloading' | 'ready'; version: string; percent?: number }
+
 export interface Entry {
   file: string
   prompt: string
@@ -232,6 +234,16 @@ declare global {
       copy(file: string): Promise<void>
       openModelsFolder(kind: 'checkpoints' | 'loras'): Promise<void>
       onPhase(cb: (phase: 'installing' | 'starting') => void): Unsubscribe
+      /** Passo da primeira instalação (1 a 4). */
+      onInstallStep(cb: (s: { n: number; total: number; label: string }) => void): Unsubscribe
+      /** Atualização do app: baixando ou pronta para instalar ao reiniciar. */
+      onUpdate(cb: (u: UpdateState) => void): Unsubscribe
+      /** O que impede a primeira instalação (falta de espaço bloqueia; placa sem suporte deixa seguir). */
+      preflight(): Promise<{ kind: 'disk' | 'gpu'; text: string }[]>
+      /** Copia o diagnóstico para a área de transferência (sem a pasta nem o nome do usuário) e devolve o texto. */
+      diagnostics(): Promise<string>
+      updateState(): Promise<UpdateState | null>
+      updateInstall(): Promise<void>
       onLog(cb: (line: string) => void): Unsubscribe
       onProgress(cb: (p: { done: number; total: number }) => void): Unsubscribe
       onPreview(cb: (dataUrl: string) => void): Unsubscribe

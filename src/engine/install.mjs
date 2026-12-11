@@ -49,6 +49,49 @@ export function torchArgs(gpuNames) {
   return ['torch', 'torchvision', 'torchaudio']
 }
 
+// Espaço para instalar e gerar a primeira imagem: motor e Python (~10 GB) mais um modelo atual (~6 a 12 GB).
+export const NEED_GB = 25
+
+/**
+ * O que impede ou atrapalha a primeira instalação, antes de baixar qualquer coisa.
+ * disk: falta espaço (bloqueia). gpu: placa sem suporte (dá para seguir, mas roda no processador, muito devagar).
+ * @param {{ freeBytes: number, drive: string, gpus: string[] }} pc
+ * @returns {{ kind: 'disk' | 'gpu', text: string }[]}
+ */
+export function checkSetup({ freeBytes, drive, gpus }) {
+  /** @type {{ kind: 'disk' | 'gpu', text: string }[]} */
+  const problems = []
+  const freeGb = Math.floor(freeBytes / 2 ** 30)
+  if (freeGb < NEED_GB) {
+    problems.push({ kind: 'disk', text: `A instalação precisa de uns ${NEED_GB} GB livres e o disco ${drive} tem ${freeGb} GB. Libere espaço (ou conecte outro disco) e tente de novo.` })
+  }
+  const names = gpus.join(' | ')
+  const nvidia = /nvidia|geforce|rtx|gtx/i.test(names)
+  const amd = AMD_TARGETS.some(([re]) => re.test(names))
+  if (!nvidia && !amd) {
+    const which = gpus.length ? gpus.join(', ') : 'nenhuma placa de vídeo encontrada'
+    problems.push({
+      kind: 'gpu',
+      text: `Placa sem suporte (${which}). O Frames precisa de uma NVIDIA (GeForce RTX ou GTX) ou de uma AMD Radeon RX 7000 ou 9000. Sem ela, o motor roda no processador: funciona, mas leva minutos por imagem.`,
+    })
+  }
+  return problems
+}
+
+/** checkSetup com o disco da pasta de dados e as placas deste PC. @param {string} home */
+export function preflight(home) {
+  const drive = path.parse(path.resolve(home)).root
+  const s = statfsSync(drive)
+  /** @type {string[]} */
+  let gpus = []
+  try {
+    gpus = gpuNames()
+  } catch {
+    // sem PowerShell ou WMI: trata como placa não identificada (o aviso deixa seguir)
+  }
+  return checkSetup({ freeBytes: s.bavail * s.bsize, drive, gpus })
+}
+
 /** Nomes das placas de vídeo. */
 export function gpuNames() {
   // shortcut: só Windows; em Linux/macOS cai no PyTorch padrão. Trocar quando houver build para eles.
@@ -230,12 +273,15 @@ export async function fetchEngine(home, engine, log, { preferDownload = false } 
   rmSync(zip, { force: true })
 }
 
+/** Passos da instalação mostrados na tela (número, total e o que está fazendo). */
+/** @typedef {(n: number, total: number, label: string) => void} StepFn */
+
 /**
  * Instala o motor. Pode rodar de novo: retoma do passo que faltou.
  * Não exige nada instalado além do Windows: sem git, baixa o zip do motor; sem uv, baixa o uv.
- * @param {{ home?: string, log?: (line: string) => void }} [opts]
+ * @param {{ home?: string, log?: (line: string) => void, step?: StepFn }} [opts]
  */
-export async function install({ home = framesHome(), log = console.log } = {}) {
+export async function install({ home = framesHome(), log = console.log, step = /** @type {StepFn} */ (() => {}) } = {}) {
   const plan = installPlan(home)
   if (plan === 'ready') return log(`Motor ${ENGINE_TAG} já instalado em ${home}`)
   if (plan === 'held') return log(`A versão ${ENGINE_TAG} do motor não ligou neste computador; seguindo na ${engineVersion(enginePaths(home).engine)}.`)
@@ -249,27 +295,31 @@ export async function install({ home = framesHome(), log = console.log } = {}) {
   }
   if (!existsSync(path.join(target, 'main.py'))) {
     if (existsSync(target)) throw new Error(`A pasta ${target} existe mas está incompleta. Apague-a e tente de novo.`)
+    step(1, 4, 'Baixando o motor')
     await fetchEngine(home, target, log)
   }
   if (engineVersion(target) !== ENGINE_TAG) throw new Error(`O código baixado é da versão ${engineVersion(target)}, não ${ENGINE_TAG}.`)
-  await setup(home, target, log)
+  await setup(home, target, log, step)
   if (plan === 'upgrade') activateStaged(home)
   log(`Motor ${ENGINE_TAG} instalado em ${home}`)
 }
 
 /**
  * Python, PyTorch da placa e bibliotecas do motor dentro de <dir>, e o marcador da versão no fim.
- * @param {string} home @param {string} dir @param {(line: string) => void} log
+ * @param {string} home @param {string} dir @param {(line: string) => void} log @param {StepFn} [step]
  */
-async function setup(home, dir, log) {
+async function setup(home, dir, log, step = /** @type {StepFn} */ (() => {})) {
   const python = path.join(dir, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
   // Cache do uv no mesmo disco do motor: não enche o C: e permite hardlink.
   const env = { ...process.env, UV_CACHE_DIR: path.join(home, 'cache', 'uv') }
+  step(2, 4, 'Preparando o Python')
   const uv = await ensureUv(home, log)
   await run(uv, ['venv', '--python', '3.13', '--allow-existing', path.join(dir, '.venv')], { log, env })
   const gpus = gpuNames()
   log(`Placa de vídeo: ${gpus.join(', ') || 'não detectada'}`)
+  step(3, 4, 'Instalando o PyTorch da sua placa')
   await run(uv, ['pip', 'install', '--python', python, ...torchArgs(gpus)], { log, env })
+  step(4, 4, 'Instalando as bibliotecas do motor')
   await run(uv, ['pip', 'install', '--python', python, '-r', path.join(dir, 'requirements.txt')], { log, env })
   writeFileSync(path.join(dir, '.frames-installed'), ENGINE_TAG)
 }
