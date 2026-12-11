@@ -676,3 +676,28 @@
   grid-column: 2;
   grid-row: 1 / span 2;
 }
+
+/* Fluxo que precisa de extensão da lista do Frames: aviso com botão, acima da nota. */
+.flow-need {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: 96px;
+  display: grid;
+  gap: 6px;
+  width: min(560px, 80%);
+  transform: translateX(-50%);
+}
+.flow-need p {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 16px;
+  border-radius: var(--r-m);
+  background: rgb(11 11 13 / 0.92);
+  box-shadow: inset 0 0 0 1px rgb(255 106 26 / 0.35), 0 10px 30px rgb(0 0 0 / 0.5);
+  font-size: 13px;
+}
+.flow-need span {
+  flex: 1;
+}

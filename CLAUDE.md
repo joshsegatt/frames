@@ -15,6 +15,7 @@ App desktop (Electron) de geração de imagem e vídeo. Código aberto, GPL-3.0.
 - Instalação do motor sem depender do PC: sem git baixa o zip da versão fixada; sem uv baixa o uv oficial para `<FRAMES_HOME>/tools` (`src/engine/install.mjs`).
 - Nunca editar arquivos dentro de `<FRAMES_HOME>/engine`: atualizar o motor é trocar a tag.
 - **Modelos atuais na aba Imagem** (`src/engine/image.mjs`): o pedido sai de um fluxo pronto do motor (lista curada `IMAGE_TEMPLATES`), trocando só texto, tamanho, lote, seed e imagem de entrada. Vídeo segue o mesmo molde (`video.mjs`).
+- **Extensões** (`src/engine/extensions.mjs`, lista em `extensions.json`): só as da lista curada, cada uma num commit revisado e com impressão digital (sha256 do código) calculada pelo Frames. O motor sempre liga com `--disable-all-custom-nodes` e libera só as ligadas cuja impressão bate. Bibliotecas instaladas com PyTorch/ROCm/AMD/NVIDIA/numpy travados; foto das bibliotecas (`data/extensions/base.txt`) para remover voltando ao que era; modo seguro tenta sem a última e sem nenhuma. Não usa o ComfyUI-Manager (ele instala qualquer biblioteca no Python do motor). Extensão nova na lista: revisar o código do commit, rodar `packDigest` nele e conferir as dependências.
 - **Modo de memória** (`memoryMode`/`memoryArgs` em `run.mjs`): Automático, Economia (pesos fp8) ou Máxima qualidade; guardado em `<FRAMES_HOME>/data/frames-settings.json` com a VRAM vista por último. Trocar o modo religa o motor.
 
 ## Comandos
@@ -25,6 +26,7 @@ App desktop (Electron) de geração de imagem e vídeo. Código aberto, GPL-3.0.
 - `npm run icons`: gera `build/icon.ico`, `build/icon.png` e a marca a partir de `brand/*.svg`.
 - `npm run dist`: gera o instalador do Windows em `release/` (NSIS, sem assinatura digital).
 - `npm run verify`: abre o app real, gera imagens e salva prints em `.verify/`. Mudança visual só está pronta com esses prints.
+- `npm run verify:ext`: prova das extensões no app real (instala a KJNodes, executa um nó, desliga, liga e remove conferindo as bibliotecas). Mexe no motor de verdade.
 - `npm run bench`: mede a leveza do editor de nós com um fluxo de 315 nós (abrir, arrastar, zoom, digitar e arrastar enquanto gera). Rodar antes e depois de mexer no editor; travada ou lentidão é bug.
 
 ## Regras

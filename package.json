@@ -14,6 +14,7 @@
     "test": "node --test",
     "verify": "vite build && node scripts/verify.mjs",
     "bench": "vite build && node scripts/bench.mjs",
+    "verify:ext": "vite build && node scripts/verify-extensions.mjs",
     "icons": "electron scripts/build-icons.mjs",
     "dist": "vite build && electron-builder --win"
   },

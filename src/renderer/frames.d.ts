@@ -7,6 +7,24 @@ export interface BootInfo {
   samplers: string[]
   version: string
   memory: { setting: MemorySetting; mode: 'economy' | 'max' }
+  /** off: desligadas pelo modo seguro nesta abertura; refused: código diferente do revisado, não ligaram. */
+  extensions: { off: string[]; refused: string[] }
+}
+
+/** Extensão da lista curada do Frames, com o estado neste computador. */
+export interface ExtensionInfo {
+  id: string
+  title: string
+  description: string
+  notes: string[]
+  repo: string
+  license: string
+  version: string
+  date: string
+  bytes: number
+  nodes: number
+  installed: boolean
+  enabled: boolean
 }
 
 export type MemorySetting = 'auto' | 'economy' | 'max'
@@ -135,6 +153,12 @@ declare global {
       generate(params: GenerateParams): Promise<Entry[]>
       imageModels(): Promise<ImageModel[]>
       setMemory(setting: MemorySetting): Promise<BootInfo>
+      extensions(): Promise<ExtensionInfo[]>
+      installExtension(id: string): Promise<{ list: ExtensionInfo[]; boot: BootInfo }>
+      enableExtension(id: string, on: boolean): Promise<{ list: ExtensionInfo[]; boot: BootInfo }>
+      removeExtension(id: string): Promise<{ list: ExtensionInfo[]; boot: BootInfo }>
+      extensionsFor(types: string[]): Promise<ExtensionInfo[]>
+      onExtension(cb: (ev: { id: string; step: string | null }) => void): Unsubscribe
       favorite(file: string, fav: boolean): Promise<Entry[]>
       cancel(origin: 'create' | 'flow'): Promise<void>
       catalog(): Promise<Record<string, unknown>>

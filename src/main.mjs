@@ -11,6 +11,7 @@ import { pngText } from './renderer/flow/import.mjs'
 import { parseCatalog } from './renderer/flow/graph.mjs'
 import { adjustImage, IMAGE_TEMPLATES, imagePrompt } from './engine/image.mjs'
 import { memoryArgs, memoryMode, startEngine } from './engine/run.mjs'
+import { EXTENSIONS, extensionsFor, installExtension, readExtensions, removeExtension, setExtensionEnabled, startWithExtensions } from './engine/extensions.mjs'
 import os from 'node:os'
 
 const dir = import.meta.dirname
@@ -93,7 +94,7 @@ let win
 let engine
 /**
  * @typedef {{ gpu: string, vramGb: number, ramGb: number, models: string[], loras: string[], samplers: string[], version: string,
- *   memory: { setting: MemorySetting, mode: 'economy' | 'max' } }} BootInfo
+ *   memory: { setting: MemorySetting, mode: 'economy' | 'max' }, extensions: { off: string[], refused: string[] } }} BootInfo
  */
 /** @type {Promise<BootInfo> | undefined} */
 let booting
@@ -131,14 +132,24 @@ function boot() {
     send('frames:phase', 'starting')
     const settings = readSettings()
     let mode = memoryMode(settings.memory, settings.vramGb)
-    const start = () => startEngine({ home, log, extraArgs: memoryArgs(mode) })
+    // Extensões: o motor liga só as que o usuário ligou e cujo código bate com a versão revisada (com modo seguro).
+    /** @type {string[]} */
+    let extArgs = []
+    /** @type {{ off: string[], refused: string[] }} */
+    let ext = { off: [], refused: [] }
+    const start = () => startEngine({ home, log, extraArgs: [...memoryArgs(mode), ...extArgs] })
+    const startSafe = async () => {
+      const r = await startWithExtensions(home, args => startEngine({ home, log, extraArgs: [...memoryArgs(mode), ...(extArgs = args)] }), log)
+      ext = { off: r.off, refused: r.refused }
+      return r.engine
+    }
     try {
-      engine = await start()
+      engine = await startSafe()
     } catch (err) {
       // Motor recém-atualizado que não liga: volta para a versão anterior guardada e tenta de novo.
       if (!rollbackEngine(home)) throw err
       log('A versão nova do motor não ligou; voltando para a anterior.')
-      engine = await start()
+      engine = await startSafe()
     }
     let stats = await (await fetch(`${engine.url}/system_stats`)).json()
     const vramGb = Math.round((stats.devices?.[0]?.vram_total ?? 0) / 2 ** 30)
@@ -158,6 +169,7 @@ function boot() {
       vramGb,
       ramGb: Math.round(os.totalmem() / 2 ** 30),
       memory: { setting: settings.memory, mode },
+      extensions: ext,
       models: await checkpoints(engine.url),
       loras: await options(engine.url, 'LoraLoader', 'lora_name'),
       // Só os amostradores que este motor tem de fato.
@@ -219,19 +231,22 @@ const cancel = async key => {
 }
 
 // Ajustes: modo de memória. O motor só lê as opções ao ligar, então ele é desligado e ligado de novo.
+/** Desliga e liga o motor de novo (ele só lê opções e extensões ao ligar). */
+async function restartEngine() {
+  await booting?.catch(() => {})
+  const old = engine
+  engine = undefined
+  booting = undefined
+  catalog = undefined
+  templates = undefined
+  await old?.stop()
+  return boot()
+}
+
 handle('frames:set-memory', async (_e, setting) => {
   if (!MEMORY.includes(setting)) throw new Error('Modo de memória inválido.')
   if (jobs.size) throw new Error('Espere a geração terminar para trocar o modo.')
-  const restart = async () => {
-    await booting?.catch(() => {})
-    const old = engine
-    engine = undefined
-    booting = undefined
-    catalog = undefined
-    templates = undefined
-    await old?.stop()
-    return boot()
-  }
+  const restart = restartEngine
   const before = readSettings().memory
   writeSettings({ ...readSettings(), memory: setting })
   try {
@@ -242,6 +257,57 @@ handle('frames:set-memory', async (_e, setting) => {
     await restart()
     throw new Error(`O motor não ligou nesse modo; voltei para o anterior. ${String(/** @type {Error} */ (err).message).split('\n')[0]}`)
   }
+})
+
+// Extensões da lista curada: instalar, ligar, desligar e remover. Uma operação por vez, sem geração rodando.
+
+/** Lista para a tela, com o estado de cada uma neste computador. */
+const extensionList = () => {
+  const state = readExtensions(home)
+  return EXTENSIONS.map(e => ({
+    id: e.id,
+    title: e.title,
+    description: e.description,
+    notes: e.notes,
+    repo: e.repo,
+    license: e.license,
+    version: e.commit.slice(0, 7),
+    date: e.date,
+    bytes: e.bytes,
+    nodes: e.nodes.length,
+    installed: !!state.installed[e.id],
+    enabled: !!state.installed[e.id]?.enabled,
+  }))
+}
+let extensionBusy = false
+/** @param {string} id @param {(log: (line: string) => void, step: (text: string) => void) => Promise<unknown> | unknown} work */
+async function extensionJob(id, work) {
+  if (extensionBusy) throw new Error('Espere a outra extensão terminar.')
+  if (jobs.size) throw new Error('Espere a geração terminar para mexer nas extensões.')
+  extensionBusy = true
+  /** @param {string} text */
+  const step = text => send('frames:extension', { id, step: text })
+  /** @param {string} line */
+  const log = line => send('frames:log', line.replace(/comfy[- ]?ui/gi, 'motor'))
+  try {
+    await work(log, step)
+    step('Religando o motor')
+    const info = await restartEngine()
+    return { list: extensionList(), boot: info }
+  } finally {
+    extensionBusy = false
+    send('frames:extension', { id, step: null })
+  }
+}
+handle('frames:extensions', () => extensionList())
+handle('frames:extension-install', (_e, id) => extensionJob(String(id), (log, step) => installExtension(home, String(id), { log, step })))
+handle('frames:extension-enable', (_e, id, on) => extensionJob(String(id), () => setExtensionEnabled(home, String(id), !!on)))
+handle('frames:extension-remove', (_e, id) => extensionJob(String(id), (log, step) => removeExtension(home, String(id), { log, step })))
+// Quais extensões da lista trazem os nós que faltam num fluxo.
+handle('frames:extensions-for', (_e, types) => {
+  const wanted = Array.isArray(types) ? types.map(String).slice(0, 500) : []
+  const list = extensionList()
+  return extensionsFor(wanted).map(e => list.find(x => x.id === e.id))
 })
 
 /** Lado em pixels, múltiplo de 64 (exigência do modelo). @param {number} n */

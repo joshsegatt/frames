@@ -1,0 +1,301 @@
+// @ts-check
+// Extensões (pacotes de nós da comunidade): só as da lista curada, cada uma numa versão revisada e conferida por
+// impressão digital; o motor liga só as que o usuário ligou; o PyTorch nunca é trocado; dá para voltar atrás.
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { enginePaths, ensureUv, run, tar } from './install.mjs'
+
+/**
+ * @typedef {{ id: string, repo: string, commit: string, date: string, title: string, description: string, notes: string[],
+ *   license: string, bytes: number, digest: string, nodes: string[] }} Extension
+ * @typedef {{ installed: Record<string, { commit: string, enabled: boolean }>, last: string | null }} ExtState
+ */
+
+/** Lista curada: versão exata de cada uma, revisada, e a impressão digital do código dessa versão. @type {Extension[]} */
+export const EXTENSIONS = JSON.parse(readFileSync(new URL('./extensions.json', import.meta.url), 'utf8'))
+
+const HOST = 'codeload.github.com'
+// Arquivos que contam como código (o que roda) e a lista de bibliotecas pedidas.
+const MEASURED = /\.(py|pyw|pyd|so|dll|dylib|js|mjs)$/i
+
+/**
+ * Impressão digital do código de uma extensão: nome e sha256 de cada arquivo de código, em ordem.
+ * Cache de bytecode (__pycache__) fica de fora (é apagado antes de ligar); link simbólico e .pyc solto são recusados.
+ * @param {string} dir
+ */
+export function packDigest(dir) {
+  /** @type {string[]} */
+  const files = []
+  /** @param {string} rel */
+  const walk = rel => {
+    for (const name of readdirSync(path.join(dir, rel))) {
+      const r = rel ? `${rel}/${name}` : name
+      const st = lstatSync(path.join(dir, r))
+      if (st.isSymbolicLink()) throw new Error(`A extensão tem um atalho (link) em ${r}.`)
+      if (st.isDirectory()) {
+        if (name !== '__pycache__') walk(r)
+      } else if (/\.py[co]$/i.test(name)) throw new Error(`A extensão tem código compilado solto em ${r}.`)
+      else if (MEASURED.test(name) || r === 'requirements.txt') files.push(r)
+    }
+  }
+  walk('')
+  const all = createHash('sha256')
+  for (const r of files.sort()) all.update(`${r}\0${createHash('sha256').update(readFileSync(path.join(dir, r))).digest('hex')}\0`)
+  return `sha256:${all.digest('hex')}`
+}
+
+/** @param {string} home */
+const paths = home => {
+  const { data, python } = enginePaths(home)
+  return { python, nodes: path.join(data, 'custom_nodes'), work: path.join(data, 'extensions'), state: path.join(data, 'frames-extensions.json') }
+}
+
+/** @param {string} home @returns {ExtState} */
+export function readExtensions(home) {
+  try {
+    const s = JSON.parse(readFileSync(paths(home).state, 'utf8'))
+    return { installed: s.installed && typeof s.installed === 'object' ? s.installed : {}, last: typeof s.last === 'string' ? s.last : null }
+  } catch {
+    return { installed: {}, last: null } // nenhuma instalada ainda
+  }
+}
+
+/** @param {string} home @param {ExtState} state */
+const writeExtensions = (home, state) => {
+  mkdirSync(path.dirname(paths(home).state), { recursive: true })
+  writeFileSync(paths(home).state, JSON.stringify(state, null, 2))
+}
+
+/** @param {string} id */
+const byId = id => {
+  const ext = EXTENSIONS.find(e => e.id === id)
+  if (!ext) throw new Error('Extensão fora da lista do Frames.')
+  return ext
+}
+
+/**
+ * Opções do motor: desliga toda extensão e libera só as ligadas cuja impressão digital bate com a versão revisada.
+ * skip: deixa estas de fora (modo seguro). Antes de ligar, apaga o cache de bytecode delas (o motor lê o código-fonte).
+ * @param {string} home @param {{ skip?: string[], list?: Extension[] }} [opts]
+ */
+export function extensionArgs(home, { skip = [], list = EXTENSIONS } = {}) {
+  const state = readExtensions(home)
+  /** @type {string[]} */
+  const ok = []
+  /** @type {string[]} */
+  const refused = []
+  for (const ext of list) {
+    if (!state.installed[ext.id]?.enabled || skip.includes(ext.id)) continue
+    const dir = path.join(paths(home).nodes, ext.id)
+    try {
+      if (packDigest(dir) !== ext.digest) throw new Error('mudou')
+      for (const cache of pycacheDirs(dir)) rmSync(cache, { recursive: true, force: true })
+      ok.push(ext.id)
+    } catch {
+      refused.push(ext.id) // código diferente do revisado (ou sumiu): não liga
+    }
+  }
+  return { args: ['--disable-all-custom-nodes', ...(ok.length ? ['--whitelist-custom-nodes', ...ok] : [])], ok, refused }
+}
+
+/** @param {string} dir @returns {string[]} */
+function pycacheDirs(dir) {
+  /** @type {string[]} */
+  const out = []
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name)
+    if (!lstatSync(full).isDirectory()) continue
+    if (name === '__pycache__') out.push(full)
+    else out.push(...pycacheDirs(full))
+  }
+  return out
+}
+
+/**
+ * Liga o motor com as extensões ligadas; se não ligar, tenta sem a última ligada e, por fim, sem nenhuma (modo seguro).
+ * As que ficaram de fora numa tentativa que deu certo são desligadas (senão o motor falharia de novo na próxima abertura).
+ * @template T
+ * @param {string} home @param {(args: string[]) => Promise<T>} start @param {(line: string) => void} log
+ * @param {{ list?: Extension[] }} [opts]
+ * @returns {Promise<{ engine: T, args: string[], off: string[], refused: string[] }>}
+ */
+export async function startWithExtensions(home, start, log, { list = EXTENSIONS } = {}) {
+  const state = readExtensions(home)
+  const enabled = Object.keys(state.installed).filter(id => state.installed[id].enabled)
+  const last = state.last && enabled.includes(state.last) && enabled.length > 1 ? [[state.last]] : []
+  const tries = [[], ...last, ...(enabled.length ? [enabled] : [])]
+  for (const [i, skip] of tries.entries()) {
+    const ext = extensionArgs(home, { skip, list })
+    try {
+      const engine = await start(ext.args)
+      for (const id of skip) setExtensionEnabled(home, id, false)
+      return { engine, args: ext.args, off: skip, refused: ext.refused }
+    } catch (err) {
+      if (i === tries.length - 1) throw err
+      log('O motor não ligou com as extensões ligadas; tentando de novo sem elas.')
+    }
+  }
+  throw new Error('O motor não ligou.')
+}
+
+/** Liga ou desliga uma extensão instalada (vale ao religar o motor). @param {string} home @param {string} id @param {boolean} on */
+export function setExtensionEnabled(home, id, on) {
+  const state = readExtensions(home)
+  if (!state.installed[id]) throw new Error('Essa extensão não está instalada.')
+  state.installed[id].enabled = on
+  if (on) state.last = id
+  writeExtensions(home, state)
+}
+
+/** Linhas aceitas no requirements.txt: só nome de pacote com versão (nada de link, git, índice ou opção do pip). */
+const REQUIREMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]+\])?\s*((===?|!=|<=?|>=?|~=)\s*[A-Za-z0-9.*+!_-]+\s*,?\s*)*(;[^#]*)?$/
+
+/** Bibliotecas que a extensão pede, conferidas linha a linha. @param {string} dir */
+export function requirementsOf(dir) {
+  const file = path.join(dir, 'requirements.txt')
+  if (!existsSync(file)) return []
+  const lines = readFileSync(file, 'utf8').split(/\r?\n/).map(l => l.replace(/#.*/, '').trim()).filter(Boolean)
+  const bad = lines.find(l => !REQUIREMENT.test(l))
+  if (bad) throw new Error(`A extensão pede uma biblioteca fora do padrão: "${bad}".`)
+  return lines
+}
+
+// O que nunca muda: PyTorch e o que vem com ele (ROCm, AMD, NVIDIA, triton), numpy e qualquer pacote de versão local (+rocm...).
+const PROTECTED = /^(torch|torchvision|torchaudio|numpy|triton|pytorch-triton.*|rocm.*|amd-.*|nvidia-.*)$/i
+
+/** Travas para o instalador de bibliotecas: versão exata de cada pacote protegido. @param {string} freeze */
+export function protectedPins(freeze) {
+  return freeze
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(l => {
+      const m = /^([A-Za-z0-9._-]+)==(\S+)$/.exec(l)
+      return !!m && (PROTECTED.test(m[1]) || m[2].includes('+'))
+    })
+    .join('\n')
+}
+
+/** Roda um comando e devolve a saída. @param {string} cmd @param {string[]} args @param {NodeJS.ProcessEnv} env */
+const output = (cmd, args, env) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { env, windowsHide: true })
+    let out = ''
+    let err = ''
+    child.stdout.setEncoding('utf8').on('data', c => (out += c))
+    child.stderr.setEncoding('utf8').on('data', c => (err += c))
+    child.on('error', reject)
+    child.on('close', code => (code === 0 ? resolve(out) : reject(new Error(err.trim().split('\n').pop() || `saiu com código ${code}`))))
+  })
+
+/** Ferramentas do Python do motor (uv), já com o cache no mesmo disco. @param {string} home @param {(line: string) => void} log */
+async function pythonTools(home, log) {
+  const { python, work } = paths(home)
+  const env = { ...process.env, UV_CACHE_DIR: path.join(home, 'cache', 'uv') }
+  const uv = await ensureUv(home, log)
+  mkdirSync(work, { recursive: true })
+  return {
+    freeze: () => /** @type {Promise<string>} */ (output(uv, ['pip', 'freeze', '--python', python], env)),
+    /** Volta as bibliotecas do motor para uma foto exata. @param {string} snapshot */
+    restore: async snapshot => {
+      const file = path.join(work, 'restaurar.txt')
+      writeFileSync(file, snapshot)
+      await run(uv, ['pip', 'sync', '--python', python, file], { log, env })
+    },
+    /** Instala as bibliotecas de uma extensão sem mexer nas protegidas. @param {string[]} reqs @param {string} pins */
+    install: async (reqs, pins) => {
+      if (!reqs.length) return
+      const req = path.join(work, 'pedido.txt')
+      const lock = path.join(work, 'travas.txt')
+      writeFileSync(req, reqs.join('\n'))
+      writeFileSync(lock, pins)
+      await run(uv, ['pip', 'install', '--python', python, '-r', req, '--constraint', lock], { log, env })
+    },
+  }
+}
+
+/**
+ * Instala uma extensão da lista: baixa a versão revisada, confere a impressão digital, instala as bibliotecas com o
+ * PyTorch travado e, se algo falhar, desfaz tudo (pasta e bibliotecas). A primeira instalação guarda a foto original.
+ * @param {string} home @param {string} id
+ * @param {{ log: (line: string) => void, step: (text: string) => void, hosts?: string[], fetchImpl?: typeof fetch }} opts
+ */
+export async function installExtension(home, id, { log, step, hosts = [HOST], fetchImpl = fetch }) {
+  const ext = byId(id)
+  const { nodes, work } = paths(home)
+  const tools = await pythonTools(home, log)
+  const before = await tools.freeze()
+  const base = path.join(work, 'base.txt')
+  if (!existsSync(base)) writeFileSync(base, before) // o motor como era antes de qualquer extensão
+
+  step('Baixando')
+  const url = new URL(`https://${HOST}/${ext.repo}/zip/${ext.commit}`)
+  if (!hosts.includes(url.hostname)) throw new Error('Download de extensão só do GitHub.')
+  const zip = path.join(work, `${ext.id}.zip`)
+  const unpack = path.join(work, `${ext.id}.tmp`)
+  rmSync(unpack, { recursive: true, force: true })
+  mkdirSync(unpack, { recursive: true })
+  const dest = path.join(nodes, ext.id)
+  try {
+    const res = await fetchImpl(url, { redirect: 'follow' })
+    if (!res.ok || !res.body) throw new Error(`O GitHub respondeu ${res.status}.`)
+    await pipeline(Readable.fromWeb(/** @type {any} */ (res.body)), createWriteStream(zip))
+
+    step('Conferindo o código')
+    await run(tar(), ['-xf', zip, '-C', unpack], { log, env: process.env })
+    const [inner] = readdirSync(unpack)
+    const src = path.join(unpack, inner ?? '')
+    if (!inner || packDigest(src) !== ext.digest) throw new Error('O código baixado não é a versão revisada pelo Frames. Nada foi instalado.')
+    const reqs = requirementsOf(src)
+
+    mkdirSync(nodes, { recursive: true })
+    rmSync(dest, { recursive: true, force: true })
+    renameSync(src, dest)
+
+    step('Instalando bibliotecas')
+    await tools.install(reqs, protectedPins(before))
+  } catch (err) {
+    // Volta ao estado de antes: sem a pasta e com as bibliotecas exatamente como estavam.
+    rmSync(dest, { recursive: true, force: true })
+    if ((await tools.freeze().catch(() => before)) !== before) await tools.restore(before).catch(() => {})
+    throw err
+  } finally {
+    rmSync(zip, { force: true })
+    rmSync(unpack, { recursive: true, force: true })
+  }
+  const state = readExtensions(home)
+  state.installed[ext.id] = { commit: ext.commit, enabled: true }
+  state.last = ext.id
+  writeExtensions(home, state)
+}
+
+/**
+ * Remove uma extensão: apaga a pasta, volta as bibliotecas do motor à foto de antes da primeira extensão
+ * e reinstala só as bibliotecas das que continuam.
+ * @param {string} home @param {string} id @param {{ log: (line: string) => void, step: (text: string) => void }} opts
+ */
+export async function removeExtension(home, id, { log, step }) {
+  byId(id)
+  const { nodes, work } = paths(home)
+  const state = readExtensions(home)
+  rmSync(path.join(nodes, id), { recursive: true, force: true })
+  delete state.installed[id]
+  if (state.last === id) state.last = null
+  writeExtensions(home, state)
+  const base = path.join(work, 'base.txt')
+  if (!existsSync(base)) return
+  step('Voltando as bibliotecas do motor')
+  const tools = await pythonTools(home, log)
+  const original = readFileSync(base, 'utf8')
+  await tools.restore(original)
+  for (const other of Object.keys(state.installed)) {
+    const dir = path.join(nodes, other)
+    if (existsSync(dir)) await tools.install(requirementsOf(dir), protectedPins(original))
+  }
+}
+
+/** Extensões da lista que trazem estes nós (para "este fluxo precisa da extensão X"). @param {string[]} types */
+export const extensionsFor = types => EXTENSIONS.filter(e => types.some(t => e.nodes.includes(t)))

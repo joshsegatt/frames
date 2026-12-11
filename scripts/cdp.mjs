@@ -53,7 +53,18 @@ export async function launch() {
   // medições e animações e o editor não desenha as ligações. O teste não pode depender de alguém olhando a tela.
   const FLAGS = ['--disable-features=CalculateNativeWinOcclusion', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']
   const app = spawn(/** @type {any} */ (electron), [`--remote-debugging-port=${PORT}`, ...FLAGS, '.'], { stdio: 'ignore' })
-  const close = () => app.kill()
+  // Tela apagada por inatividade (comum durante os minutos de geração de vídeo) deixa a página oculta e pausa o desenho,
+  // e a flag acima não cobre isso. Enquanto o teste roda, pede ao Windows para manter a tela ligada.
+  // Script em base64 (-EncodedCommand): sem briga de aspas entre JS, PowerShell e C#.
+  const keepAwake = `Add-Type -Name P -Namespace W -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [W.P]::SetThreadExecutionState([uint32]2147483651) | Out-Null; Start-Sleep -Seconds 86400`
+  const awake =
+    process.platform === 'win32'
+      ? spawn('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(keepAwake, 'utf16le').toString('base64')], { stdio: 'ignore', windowsHide: true })
+      : null
+  const close = () => {
+    app.kill()
+    awake?.kill()
+  }
   try {
     let main
     for (let i = 0; i < 60 && !main; i++) {
@@ -63,7 +74,14 @@ export async function launch() {
       } catch { /* ainda abrindo */ }
     }
     if (!main) throw new Error('A janela do Frames não abriu.')
-    return { ...(await connect(main)), close }
+    const session = await connect(main)
+    // Linha do tempo de visibilidade da página (oculta = o navegador desenha devagar); lida no diagnóstico de falha.
+    await session.js(`(() => {
+      const t0 = Date.now()
+      window.__vis = [[0, document.visibilityState]]
+      document.addEventListener('visibilitychange', () => window.__vis.push([Math.round((Date.now() - t0) / 1000), document.visibilityState]))
+    })()`)
+    return { ...session, close }
   } catch (err) {
     close()
     throw err
