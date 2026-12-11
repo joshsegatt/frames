@@ -34,7 +34,8 @@ export function textNode(prompt, catalog, start) {
     if (seen.has(id) || !prompt[id]) continue
     seen.add(id)
     const node = prompt[id]
-    if ('text' in node.inputs || typeof node.inputs.t5xxl === 'string') return node
+    // Nó de texto: "text" (CLIPTextEncode), "prompt" (codificadores de edição, como o do Qwen) ou os dois campos do Flux 1.
+    if ('text' in node.inputs || 'prompt' in node.inputs || typeof node.inputs.t5xxl === 'string') return node
     for (const v of Object.values(node.inputs)) {
       if (!isLink(v)) continue
       const [from, slot] = /** @type {[string, number]} */ (v)
@@ -76,7 +77,11 @@ export function put(prompt, inputs, key, value, cut = false) {
 
 /** Texto de um nó de texto (CLIPTextEncode, ou o do Flux 1, que tem dois campos). @param {Prompt} prompt @param {any} node @param {string} text */
 const putText = (prompt, node, text) =>
-  'text' in node.inputs ? put(prompt, node.inputs, 'text', text) : put(prompt, node.inputs, 'clip_l', text) && put(prompt, node.inputs, 't5xxl', text)
+  'text' in node.inputs
+    ? put(prompt, node.inputs, 'text', text)
+    : 'prompt' in node.inputs
+      ? put(prompt, node.inputs, 'prompt', text)
+      : put(prompt, node.inputs, 'clip_l', text) && put(prompt, node.inputs, 't5xxl', text)
 
 /**
  * Troca valores fixos (não ligados) de um campo em todos os nós.

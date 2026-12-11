@@ -244,8 +244,8 @@ export function fromWorkflow(workflow, catalog) {
       }
     }
     Object.assign(values, n.overrides)
-    // Sem o nome do motor em texto que aparece ou vira nome de arquivo ("video/ComfyUI"); nome de arquivo de modelo fica intacto.
-    for (const [k, v] of Object.entries(values)) if (typeof v === 'string' && v.includes('ComfyUI') && !/\.\w{2,12}$/.test(v)) values[k] = v.replace(/ComfyUI/g, 'Frames')
+    // Sem o nome do motor no nome dos arquivos gerados ("video/ComfyUI"); prompts e nomes de modelo ficam como estão.
+    if (typeof values.filename_prefix === 'string') values.filename_prefix = values.filename_prefix.replace(/ComfyUI/g, 'Frames')
     const pos = Array.isArray(n.pos) ? n.pos : n.pos ? [n.pos[0], n.pos[1]] : [0, 0]
     return { id: String(n.id), type: n.type, position: { x: Number(pos[0]) || 0, y: Number(pos[1]) || 0 }, values }
   })

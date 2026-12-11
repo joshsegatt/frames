@@ -23,10 +23,12 @@ type Props = {
   current: string
   onUse: (use: string) => void
   onBoot: (info: BootInfo) => void
+  /** Avisa qual arquivo saiu (se era o modelo em uso, a aba Imagem troca). */
+  onRemoved: (file: ModelFileInfo) => void
 }
 
 /** Tudo o que está no disco, por papel, com tamanho e se cabe na placa; usar, remover e o que dá para baixar. */
-export function Models({ boot, imageModels, videoStatus, current, onUse, onBoot }: Props) {
+export function Models({ boot, imageModels, videoStatus, current, onUse, onBoot, onRemoved }: Props) {
   const [files, setFiles] = useState<ModelFileInfo[] | null>(null)
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState<string | null>(null)
@@ -56,6 +58,7 @@ export function Models({ boot, imageModels, videoStatus, current, onUse, onBoot 
     setError('')
     try {
       const info = await window.api.removeModel(f.folder, f.name)
+      onRemoved(f)
       if (info) onBoot(info)
       await load()
     } catch (err) {

@@ -290,7 +290,7 @@ export function App() {
         .then(list => {
           setImageModels(list)
           // Sem checkpoint instalado: começa no primeiro modelo atual já baixado.
-          setModel(m => m || (list.find(t => !t.missing) ? TPL + list.find(t => !t.missing)!.name : ''))
+          setModel(m => m || boot.models[0] || (list.find(t => !t.missing) ? TPL + list.find(t => !t.missing)!.name : ''))
         })
         .catch(() => {})
     load()
@@ -660,6 +660,7 @@ export function App() {
             icons.home,
             () => {
               transition(() => setCurrent(null))
+              closeApp()
               go('image')
             },
             homeActive,
@@ -817,6 +818,10 @@ export function App() {
             videoStatus={videoStatus}
             current={model}
             onBoot={setBoot}
+            onRemoved={f => {
+              // Era o modelo em uso: a aba Imagem passa para o próximo disponível.
+              if (model === f.name || model === f.use) setModel('')
+            }}
             onUse={use => {
               setModel(use)
               closeApp()

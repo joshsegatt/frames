@@ -61,6 +61,15 @@ export function appSpec(template, objectInfo) {
   const textField = (/** @type {any} */ n) => ('text' in n.inputs ? 'text' : 'prompt' in n.inputs ? 'prompt' : null)
   /** @param {unknown} node */
   const idOf = node => Object.keys(prompt).find(k => prompt[k] === node) ?? ''
+  // Só vira controle o texto que aceita ser trocado (não o que o fluxo calcula com switch ou gerador por LLM).
+  /** @param {any} node @param {string} field */
+  const settable = (node, field) => {
+    const probe = structuredClone(prompt)
+    return put(probe, probe[idOf(node)].inputs, field, 'x')
+  }
+  if (s && !(positive && textField(positive) && settable(positive, /** @type {string} */ (textField(positive))))) {
+    return { ...base, unsupported: 'O texto deste fluxo é montado por ele mesmo; o modo simples não consegue trocá-lo. Abra nos nós.' }
+  }
   if (positive && textField(positive)) {
     controls.push({ id: 'text', kind: 'text', label: 'Descrição', node: idOf(positive), field: /** @type {string} */ (textField(positive)), value: String(valueOf(prompt, positive.inputs[/** @type {string} */ (textField(positive))]) ?? '') })
   } else {
@@ -74,7 +83,7 @@ export function appSpec(template, objectInfo) {
       }
     }
   }
-  if (negative && negative !== positive && textField(negative)) {
+  if (negative && negative !== positive && textField(negative) && settable(negative, /** @type {string} */ (textField(negative)))) {
     controls.push({ id: 'negative', kind: 'negative', label: 'Evitar', node: idOf(negative), field: /** @type {string} */ (textField(negative)), value: String(valueOf(prompt, negative.inputs[/** @type {string} */ (textField(negative))]) ?? '') })
   }
 
@@ -135,8 +144,10 @@ export function appPrompt(spec, v) {
     const ratio = APP_FORMATS[/** @type {keyof typeof APP_FORMATS} */ (v.format)]
     const width = snap16(Math.sqrt(area * ratio))
     const height = snap16(Math.sqrt(area / ratio))
+    // Só o latente e os nós que dependem da resolução (agendadores, amostragem do modelo); recortes e máscaras ficam.
+    const latent = sizeNode(prompt)?.[1]
     for (const node of Object.values(prompt)) {
-      if ('width' in node.inputs && 'height' in node.inputs && !('upscale_method' in node.inputs)) {
+      if ((node === latent || /Scheduler|ModelSampling/.test(node.class_type)) && 'width' in node.inputs && 'height' in node.inputs) {
         put(prompt, node.inputs, 'width', width, true)
         put(prompt, node.inputs, 'height', height, true)
       }

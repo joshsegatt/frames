@@ -671,9 +671,12 @@ const loadTemplates = () =>
     /** @type {Template[]} */
     const list = []
     const seen = new Set()
+    let work = 0
     for (const group of JSON.parse(readFileSync(file, 'utf8'))) {
       for (const t of group.templates ?? []) {
         if (seen.has(t.name) || t.name.startsWith('api_') || t.openSource === false) continue
+        // Ler e montar ~280 fluxos leva perto de 1 s: cede a vez a cada 10 para a interface não travar.
+        if (++work % 10 === 0) await new Promise(r => setImmediate(r))
         seen.add(t.name)
         const json = path.join(templatesDir, `${t.name}.json`)
         if (!existsSync(json)) continue
