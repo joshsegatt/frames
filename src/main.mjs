@@ -853,7 +853,8 @@ handle('frames:run-app', async (_e, name, input) => {
       cfg: Number(firstValue(prompt, ['cfg']) ?? 0) || 0,
       width,
       height,
-      model: t.title,
+      // Mesmo nome da aba Imagem e da página Modelos ("Z-Image-Turbo Int8", sem "texto para imagem").
+      model: modelTitle(t.title),
       seconds,
       at: Date.now(),
       graph: prompt,
@@ -1034,21 +1035,32 @@ function modelDirs(folder) {
 handle('frames:model-files', async () => {
   await boot()
   if (!engine) throw new Error('O motor não está ligado.')
-  // Quais arquivos são de qual modelo atual da aba Imagem (para "Usar").
-  const images = (await loadTemplates()).filter(t => IMAGE_TEMPLATES.includes(t.name))
+  // Quais arquivos são de qual modelo atual da aba Imagem (para "Usar" e para o nome amigável) e quais fluxos usam cada um.
+  const all = await loadTemplates()
+  const images = all.filter(t => IMAGE_TEMPLATES.includes(t.name))
+  const have = await installed(all.flatMap(t => t.models.map(m => m.directory)))
+  const ready = (/** @type {Template} */ t) => t.models.every(m => have.get(m.directory)?.has(m.name))
   const out = []
   for (const folder of MODEL_FOLDERS) {
     const res = await fetch(`${engine.url}/models/${encodeURIComponent(folder)}`)
     if (!res.ok) continue
     for (const name of /** @type {string[]} */ (await res.json())) {
       const found = modelDirs(folder).map(d => ({ ...d, file: path.join(d.dir, name) })).find(d => existsSync(d.file))
-      const tpl = images.find(t => t.models.some(m => m.name === path.basename(name)))
+      const base = path.basename(name)
+      const tpl = images.find(t => t.models.some(m => m.name === base))
+      const users = all.filter(t => t.models.some(m => m.name === base))
+      const main = tpl && folder !== 'text_encoders' && folder !== 'vae'
       out.push({
         folder,
         name,
         bytes: found ? statSync(found.file).size : 0,
         own: !!found?.own,
-        use: folder === 'checkpoints' ? 'ckpt' : tpl && folder !== 'text_encoders' && folder !== 'vae' ? `tpl:${tpl.name}` : null,
+        use: folder === 'checkpoints' ? 'ckpt' : main ? `tpl:${tpl.name}` : null,
+        // O mesmo nome da aba Imagem e da legenda; sem fluxo da lista, a interface usa o nome do arquivo.
+        title: main ? modelTitle(tpl.title) : null,
+        usedBy: users.map(t => t.title),
+        // Fluxos com tudo baixado que param de funcionar sem este arquivo.
+        breaks: users.filter(ready).map(t => t.title),
       })
     }
   }

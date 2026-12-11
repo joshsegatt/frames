@@ -7,6 +7,15 @@ export const gbs = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1).replace('.
 /** Tamanho de arquivo: MB abaixo de 1 GB (um VAE de 300 MB não vira "0,3 GB" nem um arquivo pequeno "0,0 GB"). */
 export const size = (bytes: number) => (bytes < 2 ** 30 ? `${Math.max(1, Math.round(bytes / 2 ** 20))} MB` : gbs(bytes))
 
+/** Nome de arquivo de modelo para gente: sem extensão, sem sublinhados, cada palavra com maiúscula. O mesmo na legenda, no painel e em Modelos. */
+export const modelName = (file: string) =>
+  file
+    .split(/[\\/]/)
+    .pop()!
+    .replace(/\.(safetensors|ckpt|gguf|pth?|bin)$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/(^|\s)(\S)/g, (_, sp: string, c: string) => sp + c.toUpperCase())
+
 export function fitOf(bytes: number, vramGb: number, ramGb: number): Fit | null {
   if (!vramGb || !bytes) return null
   const need = bytes / 2 ** 30

@@ -38,6 +38,25 @@ try {
   console.log('primeira tela:', JSON.stringify(firstScreen))
   if (firstScreen.recentes && (firstScreen.titulo || !firstScreen.resultado)) throw new Error('Com histórico, o início deveria abrir no último resultado, sem o título grande.')
   await shot('01-inicio')
+  // Teclado: o primeiro Tab cai em "Pular para o campo de texto", e Enter leva ao campo.
+  for (const type of ['rawKeyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+  await sleep(200)
+  const firstTab = await js('document.activeElement?.innerText ?? ""')
+  await shot('44-pular-para-o-texto')
+  await js('document.activeElement.click()')
+  await sleep(200)
+  const afterSkip = await js('document.activeElement?.tagName ?? ""')
+  // Leitor de tela: o primeiro título é o da tela; miniaturas com nomes diferentes.
+  const a11y = await js(`({
+    primeiroTitulo: document.querySelector('h1, h2, h3')?.tagName,
+    miniaturas: [...document.querySelectorAll('.recent .grid button')].map(b => b.getAttribute('aria-label') ?? ''),
+    palcoVivo: document.querySelector('.stage')?.getAttribute('aria-live'),
+  })`)
+  const unique = new Set(a11y.miniaturas).size
+  console.log('teclado e leitor de tela:', JSON.stringify({ primeiroTab: firstTab, depoisDoEnter: afterSkip, primeiroTitulo: a11y.primeiroTitulo, miniaturas: `${unique}/${a11y.miniaturas.length} nomes diferentes`, exemplo: a11y.miniaturas[0], palcoVivo: a11y.palcoVivo }))
+  if (firstTab !== 'Pular para o campo de texto' || afterSkip !== 'TEXTAREA') throw new Error('O primeiro Tab deveria levar ao campo de texto.')
+  if (a11y.primeiroTitulo !== 'H1') throw new Error('O primeiro título da página deveria ser o da tela (h1).')
+  if (a11y.palcoVivo || a11y.miniaturas.some(n => !n) || unique < a11y.miniaturas.length) throw new Error('Palco sem região viva e miniaturas com nomes diferentes, esperado.')
   await js('document.querySelector(".cards .card:nth-child(3)").click()')
   await sleep(300)
   await shot('10-estilo')
@@ -48,12 +67,20 @@ try {
   await waitFor('prévia ao vivo da geração', '!!document.querySelector(".running .preview")', 120)
   await sleep(2500) // deixa a prévia ganhar forma
   await shot('02-gerando')
+  const saying = await js('document.querySelector(".sr-only[role=status]")?.innerText ?? ""')
+  console.log('leitor de tela durante a geração:', saying)
+  if (!/^Gerando(: (0|25|50|75)%)?$/.test(saying)) throw new Error(`Durante a geração o leitor deveria ouvir só "Gerando" e quartos: ${saying}`)
   await waitFor('imagem pronta', '!!document.querySelector(".result img")', 300)
   await sleep(1200) // deixa a animação de entrada terminar
   console.log('legenda:', await js('document.querySelector(".caption-meta").innerText'))
   // De onde veio: texto e modelo embaixo da imagem; o painel se diz "Próxima geração".
   const origin = await js('({ texto: document.querySelector(".caption-prompt")?.innerText ?? "", meta: document.querySelector(".caption-meta").innerText, painel: document.querySelector(".panel-title")?.innerText ?? "" })')
   console.log('origem do resultado:', JSON.stringify(origin))
+  const done = await js('document.querySelector(".sr-only[role=status]")?.innerText ?? ""')
+  const panelModel = await js('document.querySelector(".panel .model-card b")?.innerText ?? ""')
+  console.log('fim para o leitor:', done, '| modelo na legenda:', origin.meta.split(' · ')[0], '| no painel:', panelModel)
+  if (done !== 'Pronto: imagem gerada.') throw new Error('No fim o leitor deveria ouvir "Pronto: imagem gerada."')
+  if (origin.meta.split(' · ')[0] !== panelModel) throw new Error('O modelo deveria ter o mesmo nome na legenda e no painel.')
   if (!origin.texto.includes(PROMPTS[0].slice(0, 20)) || !/^.+ · \d+×\d+/.test(origin.meta) || origin.painel !== 'Próxima geração') throw new Error('O resultado deveria mostrar o texto e o modelo, e o painel "Próxima geração".')
   await shot('03-resultado')
 
@@ -349,7 +376,7 @@ try {
   }
   await useTemplate('Z-Image-Turbo Int8')
   // Fluxo recém-aberto: o palco mostra a capa dele, não o resultado do modelo anterior.
-  const cover = await js('document.querySelector(".hero.cover h1")?.innerText ?? ""')
+  const cover = await js('document.querySelector(".hero.cover h2")?.innerText ?? ""')
   console.log('capa do fluxo:', cover)
   if (!cover.startsWith('Z-Image-Turbo Int8')) throw new Error('O modo simples deveria abrir com a capa do fluxo no palco.')
   await shot('43-capa-do-fluxo')
@@ -374,6 +401,23 @@ try {
   await sleep(800)
   console.log('modelos:', await js('document.querySelector(".page > header span").innerText'), '| grupos:', await js('[...document.querySelectorAll(".model-group h2")].map(h => h.innerText).join(", ")'))
   await shot('09-modelos')
+  // Nome amigável em cima, arquivo embaixo, "Usado por"; remover avisa quais fluxos prontos param.
+  const names = await js(`(() => {
+    // Só os arquivos no disco ("Para baixar" lista o que ainda não tem arquivo).
+    const rows = [...document.querySelectorAll('.model-group')].filter(g => g.querySelector('h2')?.innerText !== 'Para baixar').flatMap(g => [...g.querySelectorAll('.model-row')])
+    const z = rows.find(r => r.querySelector('.model-info > span')?.innerText === 'Z-Image-Turbo Int8')
+    return { comArquivo: rows.filter(r => r.querySelector('.model-file')).length, linhas: rows.length, usadoPor: rows.filter(r => r.innerText.includes('Usado por:')).length, zImage: !!z, zArquivo: z?.querySelector('.model-file')?.innerText ?? '' }
+  })()`)
+  console.log('nomes em Modelos:', JSON.stringify(names))
+  if (!names.zImage || names.comArquivo !== names.linhas || !names.usadoPor) throw new Error('Modelos deveria mostrar o nome amigável, o arquivo embaixo e "Usado por".')
+  await js(`[...[...document.querySelectorAll('.model-row')].find(r => r.querySelector('.model-info > span')?.innerText === 'Z-Image-Turbo Int8').querySelectorAll('.btn')].find(b => b.innerText === 'Remover').click()`)
+  await waitFor('confirmação com fluxos afetados', '!!document.querySelector(".model-row .ext-confirm")', 5)
+  const warn = await js('document.querySelector(".model-row .ext-confirm p").innerText')
+  console.log('aviso ao remover:', warn)
+  await shot('45-remover-avisa-fluxos')
+  // Só a confirmação: Cancelar (o modelo de verdade fica).
+  await js(`[...document.querySelectorAll('.model-row .ext-confirm .btn')].find(b => b.innerText === 'Cancelar').click()`)
+  if (!/Param de funcionar: /.test(warn)) throw new Error('Remover deveria dizer quais fluxos baixados param de funcionar.')
   const testFile = 'frames_teste_verify.safetensors'
   if (await js(`[...document.querySelectorAll('.model-row')].some(r => r.innerText.includes('frames_teste_verify'))`)) {
     await js(`[...[...document.querySelectorAll('.model-row')].find(r => r.innerText.includes('frames_teste_verify')).querySelectorAll('.btn')].find(b => b.innerText === 'Remover').click()`)
