@@ -37,7 +37,7 @@ try {
   const firstScreen = await js('({ titulo: !!document.querySelector(".hero"), resultado: !!document.querySelector(".result"), recentes: !!document.querySelector(".recent") })')
   console.log('primeira tela:', JSON.stringify(firstScreen))
   if (firstScreen.recentes && (firstScreen.titulo || !firstScreen.resultado)) throw new Error('Com histórico, o início deveria abrir no último resultado, sem o título grande.')
-  await shot('01-vazio')
+  await shot('01-inicio')
   await js('document.querySelector(".cards .card:nth-child(3)").click()')
   await sleep(300)
   await shot('10-estilo')

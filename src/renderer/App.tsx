@@ -1212,7 +1212,7 @@ export function App() {
           />
         ) : view === 'templates' ? (
           <Templates boot={boot} onUse={openApp} onNodes={openTemplate} onExtension={needExtension} />
-        ) : isVideo && !appActive && !videoStatus?.ready && !current ? (
+        ) : isVideo && !appActive && !videoStatus?.ready && !shown.video ? (
           <div className="notice art">
             <Galaxy />
             {!videoStatus ? (
@@ -1343,9 +1343,11 @@ export function App() {
                   )}
                   <figcaption>
                     {/* De onde veio: o texto e o modelo que fizeram esta imagem (o painel ao lado é a próxima geração). */}
-                    <p className="caption-prompt" title={current.prompt}>
-                      {current.prompt}
-                    </p>
+                    {current.prompt && (
+                      <p className="caption-prompt" title={current.prompt}>
+                        {current.prompt}
+                      </p>
+                    )}
                     <span className="caption-meta">
                       {current.model && `${modelLabel(current.model)} · `}
                       {current.width}×{current.height}

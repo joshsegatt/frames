@@ -32,7 +32,7 @@ export function Templates({ boot, onUse, onNodes, onExtension }: Props) {
   const [query, setQuery] = useState('')
   const [objective, setObjective] = useState<Template['objective'] | ''>('')
   // Placa de até 8 GB começa só com o que cabe: o resto seria uma parede de "Não cabe".
-  const [onlyFit, setOnlyFit] = useState(boot.vramGb <= 8)
+  const [onlyFit, setOnlyFit] = useState(boot.vramGb > 0 && boot.vramGb <= 8)
   const [onlyReady, setOnlyReady] = useState(false)
   const [progress, setProgress] = useState<Record<string, Progress>>({})
   const [failed, setFailed] = useState<Record<string, string>>({})
@@ -69,7 +69,7 @@ export function Templates({ boot, onUse, onNodes, onExtension }: Props) {
       t =>
         (!objective || t.objective === objective) &&
         (!onlyReady || t.models.every(m => m.installed)) &&
-        (!onlyFit || fit(t)?.level === 'ok') &&
+        (!onlyFit || t.size === 0 || fit(t)?.level === 'ok') && // sem modelo para baixar, sempre cabe
         (!q || `${t.title} ${t.description} ${t.category} ${t.tags.join(' ')}`.toLowerCase().includes(q)),
     )
     const rank = (t: Template) => (t.models.every(m => m.installed) ? 0 : (RANK[fit(t)?.level ?? 'no'] ?? 3))
@@ -179,7 +179,7 @@ export function Templates({ boot, onUse, onNodes, onExtension }: Props) {
               {failed[t.name] && <p className="tpl-error">{failed[t.name]}</p>}
               {f?.level === 'no' && t.models.some(m => GGUF_FAMILY.test(m.name)) && (
                 <p className="tpl-hint">
-                  Não cabe como está. Este modelo tem versões GGUF menores, que a extensão GGUF carrega nos nós.{' '}
+                  Não cabe como está. Modelos Flux, Qwen e Wan costumam ter versões GGUF menores, que a extensão GGUF carrega nos nós.{' '}
                   <button className="link" onClick={() => onExtension('ComfyUI-GGUF')}>
                     Ver extensão
                   </button>
