@@ -173,7 +173,14 @@ export async function runGraph(url, graph, onProgress = () => {}, onPreview = ()
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ prompt: graph, client_id: clientId }),
     })
-    const queued = await res.json()
+    const text = await res.text()
+    /** @type {any} */
+    let queued
+    try {
+      queued = JSON.parse(text)
+    } catch {
+      throw new Error(`O motor recusou o pedido (${res.status}).`) // resposta sem JSON (erro interno do motor)
+    }
     if (!res.ok) {
       // node_errors: { id: { errors: [{ message, details }] } }. Vai junto no erro para o editor marcar cada nó.
       /** @type {Record<string, string>} */

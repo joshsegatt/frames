@@ -100,16 +100,23 @@ export const isInstalled = home => {
   return existsSync(marker) && readFileSync(marker, 'utf8') === ENGINE_TAG && engineVersion(engine) === ENGINE_TAG
 }
 
+/** Versão que já foi tentada e não ligou neste PC (gravada ao voltar para a anterior). @param {string} engine */
+const failedFile = engine => `${engine}.failed-version`
+
 /**
  * O que a instalação precisa fazer: nada, continuar a mesma versão, instalar do zero ou trocar de versão.
- * @param {string} home @returns {'ready' | 'resume' | 'fresh' | 'upgrade'}
+ * 'held': esta versão já falhou aqui e a anterior está instalada; fica nela até sair uma versão nova.
+ * @param {string} home @returns {'ready' | 'resume' | 'fresh' | 'upgrade' | 'held'}
  */
 export function installPlan(home) {
   if (isInstalled(home)) return 'ready'
-  const { engine } = enginePaths(home)
+  const { engine, marker } = enginePaths(home)
   const current = engineVersion(engine)
   if (!current) return 'fresh'
-  return current === ENGINE_TAG ? 'resume' : 'upgrade'
+  if (current === ENGINE_TAG) return 'resume'
+  const failed = existsSync(failedFile(engine)) && readFileSync(failedFile(engine), 'utf8') === ENGINE_TAG
+  const ok = existsSync(marker) && readFileSync(marker, 'utf8') === current
+  return failed && ok ? 'held' : 'upgrade'
 }
 
 /**
@@ -135,11 +142,15 @@ export function rollbackEngine(home) {
   const old = `${engine}.old`
   if (!existsSync(path.join(old, 'main.py'))) return false
   const failed = `${engine}.failed`
+  const bad = engineVersion(engine)
   rmSync(failed, { recursive: true, force: true })
   if (existsSync(engine)) renameSync(engine, failed)
   renameSync(old, engine)
   const version = engineVersion(engine)
   if (version) writeFileSync(path.join(engine, '.frames-installed'), version)
+  // Sem isso, a próxima abertura tentaria a mesma versão de novo (e falharia de novo).
+  if (bad) writeFileSync(failedFile(engine), bad)
+  rmSync(failed, { recursive: true, force: true }) // a versão que falhou ocupa GB e não volta mais
   return true
 }
 
@@ -227,6 +238,7 @@ export async function fetchEngine(home, engine, log, { preferDownload = false } 
 export async function install({ home = framesHome(), log = console.log } = {}) {
   const plan = installPlan(home)
   if (plan === 'ready') return log(`Motor ${ENGINE_TAG} já instalado em ${home}`)
+  if (plan === 'held') return log(`A versão ${ENGINE_TAG} do motor não ligou neste computador; seguindo na ${engineVersion(enginePaths(home).engine)}.`)
   const { engine } = enginePaths(home)
   mkdirSync(home, { recursive: true })
   // Troca de versão: a nova é preparada à parte; a atual segue funcionando até a nova estar completa.

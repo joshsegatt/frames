@@ -55,6 +55,10 @@ test('troca de versão guarda a anterior e volta para ela se a nova falhar', () 
     assert.equal(engineVersion(engine), 'v0.40.0')
     assert.equal(readFileSync(path.join(engine, '.frames-installed'), 'utf8'), 'v0.40.0')
     assert.equal(rollbackEngine(home), false, 'sem anterior guardada, não há para onde voltar')
+    // A próxima abertura não tenta a mesma versão de novo; uma versão diferente da que falhou, sim.
+    assert.equal(installPlan(home), 'held')
+    writeFileSync(`${engine}.failed-version`, 'v0.41.0')
+    assert.equal(installPlan(home), 'upgrade')
   } finally {
     rmSync(home, { recursive: true, force: true })
   }

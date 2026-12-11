@@ -16,6 +16,7 @@ function fakeEngine({ onPrompt, history }) {
     const url = new URL(req.url, 'http://x')
     if (req.method === 'POST' && url.pathname === '/prompt') {
       const id = await onPrompt({ sendAll, sockets })
+      if (typeof id === 'object') return res.writeHead(id.status).end(id.body) // resposta crua (erro interno)
       res.writeHead(200, { 'content-type': 'application/json' })
       return res.end(JSON.stringify({ prompt_id: id }))
     }
@@ -83,6 +84,17 @@ test('conexão caiu no meio: confere no histórico do motor e entrega o resultad
   try {
     const out = await within(runGraph(eng.url, {}), 5000)
     assert.equal(out[0].filename, 'a.png')
+  } finally {
+    for (const s of eng.sockets) s.destroy()
+    eng.srv.closeAllConnections()
+    eng.srv.close()
+  }
+})
+
+test('erro interno do motor sem JSON vira mensagem legível', async () => {
+  const eng = await fakeEngine({ onPrompt: async () => ({ status: 500, body: 'Internal Server Error' }), history: done })
+  try {
+    await assert.rejects(within(runGraph(eng.url, {}), 3000), /O motor recusou o pedido \(500\)/)
   } finally {
     for (const s of eng.sockets) s.destroy()
     eng.srv.closeAllConnections()

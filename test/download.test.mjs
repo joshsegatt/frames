@@ -18,6 +18,7 @@ async function server() {
   const srv = createServer((req, res) => {
     const m = /bytes=(\d+)-/.exec(req.headers.range ?? '')
     const from = m ? Number(m[1]) : 0
+    if (from >= DATA.length) return res.writeHead(416).end() // nada depois desse ponto
     res.writeHead(m ? 206 : 200, { 'content-length': DATA.length - from })
     res.end(DATA.subarray(from))
   })
@@ -51,6 +52,22 @@ test('retoma do ponto em que parou', async () => {
     const dest = await downloadModel({ name: 'm.safetensors', url, directory: 'vae' }, dir, { hosts: ['127.0.0.1'], onProgress: p => (first ??= p) })
     assert.equal(first.received, 20_000, 'começa do que já tinha')
     assert.deepEqual(readFileSync(dest), DATA)
+  } finally {
+    srv.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('.part completo que não foi renomeado (servidor responde 416) vira o arquivo final', async () => {
+  const { srv, url } = await server()
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'frames-dl-'))
+  try {
+    const part = path.join(dir, 'vae', 'm.safetensors.part')
+    await import('node:fs').then(fs => fs.mkdirSync(path.dirname(part), { recursive: true }))
+    writeFileSync(part, DATA) // baixou tudo e o app fechou antes de renomear
+    const dest = await downloadModel({ name: 'm.safetensors', url, directory: 'vae' }, dir, { hosts: ['127.0.0.1'] })
+    assert.deepEqual(readFileSync(dest), DATA)
+    assert.equal(existsSync(part), false)
   } finally {
     srv.close()
     rmSync(dir, { recursive: true, force: true })

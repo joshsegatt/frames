@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { checkpoints, options, runGraph, txt2img } from './engine/client.mjs'
 import { downloadModel } from './engine/download.mjs'
 import { VIDEO_TEMPLATE, videoPrompt } from './engine/video.mjs'
-import { ENGINE_TAG, enginePaths, framesHome, install, isInstalled, rollbackEngine } from './engine/install.mjs'
+import { ENGINE_TAG, enginePaths, framesHome, install, installPlan, rollbackEngine } from './engine/install.mjs'
 import { pngText } from './renderer/flow/import.mjs'
 import { startEngine } from './engine/run.mjs'
 
@@ -97,7 +97,9 @@ function boot() {
   booting ??= (async () => {
     /** @param {string} line */
     const log = line => send('frames:log', line.replace(/comfy[- ]?ui/gi, 'motor'))
-    if (!isInstalled(home)) {
+    const plan = installPlan(home)
+    if (plan === 'held') log(`A versão ${ENGINE_TAG} do motor não ligou neste computador; usando a anterior.`)
+    else if (plan !== 'ready') {
       send('frames:phase', 'installing')
       await install({ home, log })
     }
@@ -240,8 +242,9 @@ const firstValue = (prompt, names) => {
 
 handle('frames:run-flow', async (_e, prompt) => {
   await boot()
-  if (!engine || !catalog) return { ok: false, message: 'O motor não está ligado.', nodeErrors: {} }
-  const known = await catalog
+  if (!engine) return { ok: false, message: 'O motor não está ligado.', nodeErrors: {} }
+  // Um download pode ter zerado o catálogo: lê de novo do motor.
+  const known = await (catalog ??= fetch(`${engine.url}/object_info`).then(r => r.json()))
   // O pedido vem do editor: forma conferida aqui, conteúdo validado pelo próprio motor.
   const entries = prompt && typeof prompt === 'object' ? Object.entries(prompt) : []
   if (!entries.length || entries.length > 500 || JSON.stringify(prompt).length > 2_000_000) return { ok: false, message: 'Fluxo vazio ou grande demais.', nodeErrors: {} }
@@ -266,8 +269,13 @@ handle('frames:run-flow', async (_e, prompt) => {
     const results = images.map(img => {
       // Só o que vai para a pasta de saída entra no histórico; prévias (pasta temporária) voltam como imagem embutida.
       if (img.type === 'output' && !img.subfolder) {
-        const [width, height] = pngSize(img.bytes)
+        const video = /\.(mp4|webm|mov)$/i.test(img.filename)
+        // Vídeo: tamanho e duração do que foi pedido ao motor (o arquivo não é PNG).
+        const [width, height] = video ? [Number(firstValue(prompt, ['width']) ?? 0), Number(firstValue(prompt, ['height']) ?? 0)] : pngSize(img.bytes)
+        const frames = Number(firstValue(prompt, ['length']))
+        const fps = Number(firstValue(prompt, ['fps', 'frame_rate']))
         saved.push({
+          ...(video ? { kind: /** @type {const} */ ('video'), ...(frames > 0 && fps > 0 ? { duration: Math.round((frames / fps) * 10) / 10 } : {}) } : {}),
           file: img.filename,
           prompt: String(firstValue(prompt, ['text']) ?? 'Fluxo'),
           seed: Number(firstValue(prompt, ['seed', 'noise_seed']) ?? 0),
@@ -283,10 +291,12 @@ handle('frames:run-flow', async (_e, prompt) => {
         })
         return { node: img.node, src: `frames://output/${encodeURIComponent(img.filename)}` }
       }
-      return { node: img.node, src: `data:image/png;base64,${img.bytes.toString('base64')}` }
+      const mime = /\.webp$/i.test(img.filename) ? 'image/webp' : /\.jpe?g$/i.test(img.filename) ? 'image/jpeg' : /\.(mp4|webm|mov)$/i.test(img.filename) ? null : 'image/png'
+      // Vídeo de prévia (pasta temporária) não vira imagem embutida: o nó fica sem resultado.
+      return mime ? { node: img.node, src: `data:${mime};base64,${img.bytes.toString('base64')}` } : null
     })
     if (saved.length) addHistory(saved)
-    return { ok: true, results, saved, seconds }
+    return { ok: true, results: results.filter(Boolean), saved, seconds }
   } catch (err) {
     const e = /** @type {Error & { nodeErrors?: Record<string, string> }} */ (err)
     return { ok: false, message: e.message, nodeErrors: e.nodeErrors ?? {} }
@@ -302,7 +312,7 @@ handle('frames:flow-open', async () => {
   const res = await dialog.showOpenDialog(win, {
     title: 'Abrir fluxo',
     properties: ['openFile'],
-    filters: [{ name: 'Fluxos (Frames, ComfyUI, imagem com fluxo)', extensions: ['frames', 'json', 'png'] }],
+    filters: [{ name: 'Fluxos (.frames, .json ou imagem com fluxo)', extensions: ['frames', 'json', 'png'] }],
   })
   const file = res.filePaths[0]
   if (res.canceled || !file) return null
@@ -436,6 +446,8 @@ handle('frames:template-json', async (_e, name) => {
 
 /** Downloads em andamento, por fluxo. @type {Map<string, AbortController>} */
 const downloads = new Map()
+/** Arquivos sendo baixados: fluxos diferentes pedem o mesmo arquivo e não podem gravar o mesmo .part juntos. @type {Map<string, Promise<unknown>>} */
+const fileJobs = new Map()
 
 // Baixa o que falta de um fluxo. Os endereços vêm do próprio arquivo do fluxo, nunca da interface.
 handle('frames:download', async (_e, name) => {
@@ -450,7 +462,11 @@ handle('frames:download', async (_e, name) => {
   try {
     for (const [i, m] of missing.entries()) {
       let last = 0
-      await downloadModel(m, path.join(data, 'models'), {
+      const key = path.join(m.directory, m.name)
+      // Outro fluxo já baixa este arquivo: espera ele; depois o arquivo pronto não é baixado de novo.
+      while (fileJobs.has(key)) await fileJobs.get(key)?.catch(() => {})
+      ctrl.signal.throwIfAborted()
+      const job = downloadModel(m, path.join(data, 'models'), {
         signal: ctrl.signal,
         onProgress: ({ received, total }) => {
           // Avisa a interface no máximo 4 vezes por segundo.
@@ -459,6 +475,8 @@ handle('frames:download', async (_e, name) => {
           send('frames:download', { template: name, file: m.name, index: i + 1, count: missing.length, received, total })
         },
       })
+      fileJobs.set(key, job)
+      await job.finally(() => fileJobs.delete(key))
     }
     // Arquivos novos: o catálogo e a lista de modelos do motor precisam ser lidos de novo.
     catalog = undefined

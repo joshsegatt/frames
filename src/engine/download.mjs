@@ -84,6 +84,11 @@ export async function downloadModel(file, modelsDir, { onProgress = () => {}, si
   const part = `${dest}.part`
   const have = existsSync(part) ? statSync(part).size : 0
   const res = await fetch(url, { headers: have ? { range: `bytes=${have}-` } : {}, signal, redirect: 'follow' })
+  // 416: não há mais nada depois do que já está no .part (ele chegou inteiro, mas não foi renomeado).
+  if (res.status === 416 && have) {
+    await res.body?.cancel()
+    return finish(part, dest)
+  }
   if (!res.ok || !res.body) throw new Error(`O servidor respondeu ${res.status} para ${file.name}.`)
   // 206: o servidor aceitou continuar; 200: mandou o arquivo inteiro de novo.
   const resumed = res.status === 206
@@ -98,6 +103,11 @@ export async function downloadModel(file, modelsDir, { onProgress = () => {}, si
   })
   await pipeline(body, createWriteStream(part, { flags: resumed ? 'a' : 'w' }), { signal })
   if (total && statSync(part).size !== total) throw new Error(`Download incompleto de ${file.name}. Tente de novo para continuar.`)
+  return finish(part, dest)
+}
+
+/** Confere o .part e o promove a arquivo final. @param {string} part @param {string} dest */
+function finish(part, dest) {
   try {
     checkSafetensors(part)
   } catch (err) {
