@@ -77,7 +77,7 @@ Texto para vídeo e imagem para vídeo com o Wan 2.2, em formato widescreen, ver
 
 ### Editor de nós
 
-Para quem quer montar o próprio fluxo: busca de nós, grupos, desfazer e refazer, copiar e colar, executar até um nó, fila com miniatura e tempo de cada nó. Abre fluxos `.json` e imagens `.png` de outros editores de nós, e salva no formato `.frames`. Fica leve mesmo com centenas de nós (há um teste de desempenho com 315).
+Para quem quer montar o próprio fluxo: busca de nós, grupos, desfazer e refazer, copiar e colar, executar até um nó, fila com miniatura e tempo de cada nó. Abre fluxos `.json` do ComfyUI (inclusive dentro de imagens `.png`) e salva no formato `.frames`. Fica leve mesmo com centenas de nós (há um teste de desempenho com 315).
 
 <img src="docs/img/editor.jpg" alt="Editor de nós com fila" width="100%">
 
@@ -103,8 +103,8 @@ Pacotes de nós da comunidade, só de uma lista curada e numa versão revisada. 
 
 ## Privacidade
 
-- Tudo roda no seu computador. O motor só escuta em `127.0.0.1` e nenhuma imagem, texto ou dado sai do PC.
-- A internet é usada para baixar o motor, os modelos que você escolher e as atualizações do Frames.
+- Tudo roda no seu computador. O motor só escuta em `127.0.0.1`, e as suas imagens, vídeos e textos não saem do PC.
+- O Frames usa a internet para baixar o motor, os modelos que você escolher e as atualizações (conferidas no GitHub). Alguns nós de extensão baixam modelos do Hugging Face quando você os usa; a página Extensões avisa quais.
 - **Copiar diagnóstico** (em Ajustes e na tela de erro) junta versões, placa e os últimos erros, sem a sua pasta nem o seu nome. Nada é enviado: você cola onde quiser.
 
 ## Atualizações
