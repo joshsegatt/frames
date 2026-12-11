@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { appPrompt, appSpec } from '../src/engine/app.mjs'
+
+// Fluxos prontos reais do motor e o catálogo real dele (recorte).
+const info = JSON.parse(readFileSync(new URL('./fixtures/catalog.json', import.meta.url), 'utf8'))
+const fixture = name => JSON.parse(readFileSync(new URL(`./fixtures/comfy/${name}.json`, import.meta.url), 'utf8'))
+const kinds = spec => spec.controls.map(c => c.kind)
+const byType = (prompt, t) => Object.values(prompt).filter(n => n.class_type === t)
+
+test('Z-Image (imagem): descrição, formato e seed; sem "evitar" (o negativo é o positivo zerado)', () => {
+  const spec = appSpec(fixture('image_z_image_turbo'), info)
+  assert.equal(spec.unsupported, null)
+  assert.equal(spec.output, 'image')
+  assert.deepEqual(kinds(spec), ['text', 'format', 'seed'])
+  const { prompt, seed } = appPrompt(spec, { text: 'um farol', format: '16:9', seed: 7 })
+  assert.equal(seed, 7)
+  assert.ok(byType(prompt, 'CLIPTextEncode').some(n => n.inputs.text === 'um farol'))
+  const [latent] = byType(prompt, 'EmptySD3LatentImage')
+  assert.ok(latent.inputs.width > latent.inputs.height, '16:9 deitado')
+  assert.equal(latent.inputs.width % 16, 0)
+  // A área (pixels) do fluxo original fica parecida.
+  assert.ok(Math.abs(latent.inputs.width * latent.inputs.height - spec.size[0] * spec.size[1]) / (spec.size[0] * spec.size[1]) < 0.05)
+})
+
+test('SDXL: "evitar" vai para o texto negativo, e o prefixo do arquivo não fala o nome do motor', () => {
+  const spec = appSpec(fixture('image_sdxl_simple'), info)
+  assert.deepEqual(kinds(spec), ['text', 'negative', 'format', 'seed'])
+  const { prompt } = appPrompt(spec, { text: 'gato', negative: 'borrado' })
+  assert.deepEqual(byType(prompt, 'CLIPTextEncode').map(n => n.inputs.text).sort(), ['borrado', 'gato'])
+  for (const n of byType(prompt, 'SaveImage')) assert.doesNotMatch(n.inputs.filename_prefix, /ComfyUI/)
+})
+
+test('Wan 2.2 5B (vídeo): imagem inicial, formato e duração seguindo os quadros do modelo (múltiplo de 4, +1)', () => {
+  const spec = appSpec(fixture('video_wan2_2_5B_ti2v'), info)
+  assert.equal(spec.output, 'video')
+  assert.ok(kinds(spec).includes('duration'))
+  const image = spec.controls.find(c => c.kind === 'image')
+  const { prompt } = appPrompt(spec, { text: 'uma raposa', seconds: 3, images: image ? { [image.id]: 'minha.png' } : {} })
+  const [latent] = byType(prompt, 'Wan22ImageToVideoLatent')
+  assert.equal(latent.inputs.length, 3 * spec.fps + 1)
+  assert.equal((latent.inputs.length - 1) % spec.frameStep, 0)
+  if (image) assert.equal(prompt[image.node].inputs.image, 'minha.png')
+})

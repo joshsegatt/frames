@@ -1,17 +1,32 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { DownloadEvent, Template } from './frames'
+import { fitOf, gbs } from './fit'
+import type { BootInfo, DownloadEvent, Template } from './frames'
 
 type Progress = Extract<DownloadEvent, { received: number }>
 
-const gb = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1).replace('.', ',')} GB`
 // O Electron prefixa os erros do processo principal; o usuário só precisa da mensagem.
 const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
-export function Templates({ onOpen }: { onOpen: (name: string, title: string) => void }) {
+// Objetivos, na língua do Frames (a categoria do motor fica só na busca).
+const OBJECTIVES: { key: Template['objective'] | ''; label: string }[] = [
+  { key: '', label: 'Todos' },
+  { key: 'create', label: 'Criar imagem' },
+  { key: 'edit', label: 'Editar imagem' },
+  { key: 'video', label: 'Vídeo' },
+  { key: 'tools', label: 'Ferramentas' },
+  { key: 'other', label: 'Outros (nós)' },
+]
+const OBJECTIVE_NAME: Record<Template['objective'], string> = { create: 'Criar imagem', edit: 'Editar imagem', video: 'Vídeo', tools: 'Ferramentas', other: 'Outros' }
+
+type Props = { boot: BootInfo; onUse: (name: string) => void; onNodes: (name: string, title: string) => void }
+
+/** Fluxos prontos por objetivo, com o que cabe na placa e o que falta baixar. Usar abre no modo simples; os nós ficam a um clique. */
+export function Templates({ boot, onUse, onNodes }: Props) {
   const [list, setList] = useState<Template[] | null>(null)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
-  const [category, setCategory] = useState('')
+  const [objective, setObjective] = useState<Template['objective'] | ''>('')
+  const [onlyFit, setOnlyFit] = useState(false)
   const [onlyReady, setOnlyReady] = useState(false)
   const [progress, setProgress] = useState<Record<string, Progress>>({})
   const [failed, setFailed] = useState<Record<string, string>>({})
@@ -36,16 +51,22 @@ export function Templates({ onOpen }: { onOpen: (name: string, title: string) =>
     })
   }, [])
 
-  const categories = useMemo(() => [...new Set((list ?? []).map(t => t.category))], [list])
+  const fit = (t: Template) => fitOf(t.size, boot.vramGb, boot.ramGb)
+  const counts = useMemo(() => {
+    const c: Record<string, number> = { '': list?.length ?? 0 }
+    for (const t of list ?? []) c[t.objective] = (c[t.objective] ?? 0) + 1
+    return c
+  }, [list])
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
     return (list ?? []).filter(
       t =>
-        (!category || t.category === category) &&
+        (!objective || t.objective === objective) &&
         (!onlyReady || t.models.every(m => m.installed)) &&
-        (!q || `${t.title} ${t.description} ${t.tags.join(' ')}`.toLowerCase().includes(q)),
+        (!onlyFit || fit(t)?.level === 'ok') &&
+        (!q || `${t.title} ${t.description} ${t.category} ${t.tags.join(' ')}`.toLowerCase().includes(q)),
     )
-  }, [list, query, category, onlyReady])
+  }, [list, query, objective, onlyReady, onlyFit]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const start = (name: string) => {
     setFailed(({ [name]: _, ...rest }) => rest)
@@ -54,24 +75,29 @@ export function Templates({ onOpen }: { onOpen: (name: string, title: string) =>
 
   if (error) return <p className="muted">Não consegui ler os fluxos prontos: {error}</p>
 
+  const fitting = (list ?? []).filter(t => fit(t)?.level === 'ok').length
   return (
     <section className="page templates">
       <header>
         <h1>Fluxos prontos</h1>
-        <span>{list ? `${shown.length} de ${list.length} fluxos que rodam no seu computador` : 'Carregando…'}</span>
+        <span>{list ? `${list.length} fluxos · ${fitting} cabem na placa de ${boot.vramGb} GB` : 'Carregando…'}</span>
       </header>
 
       <div className="tpl-tools">
         <input className="tpl-search" type="search" placeholder="Buscar por nome, tarefa ou modelo" value={query} onChange={e => setQuery(e.target.value)} aria-label="Buscar fluxo pronto" />
         <label className="tpl-ready">
+          <input type="checkbox" checked={onlyFit} onChange={e => setOnlyFit(e.target.checked)} />
+          Cabe na minha placa
+        </label>
+        <label className="tpl-ready">
           <input type="checkbox" checked={onlyReady} onChange={e => setOnlyReady(e.target.checked)} />
-          Só os prontos para usar
+          Já baixados
         </label>
       </div>
-      <div className="chips" role="group" aria-label="Categoria">
-        {['', ...categories].map(c => (
-          <button key={c || 'todas'} aria-pressed={category === c} onClick={() => setCategory(c)}>
-            {c || 'Todas'}
+      <div className="chips" role="group" aria-label="Objetivo">
+        {OBJECTIVES.map(o => (
+          <button key={o.key || 'todos'} aria-pressed={objective === o.key} onClick={() => setObjective(o.key)}>
+            {o.label} <span className="chip-count">{counts[o.key] ?? 0}</span>
           </button>
         ))}
       </div>
@@ -81,46 +107,66 @@ export function Templates({ onOpen }: { onOpen: (name: string, title: string) =>
           const missing = t.models.filter(m => !m.installed)
           const p = progress[t.name]
           const pct = p?.total ? Math.floor((p.received / p.total) * 100) : 0
+          const f = fit(t)
           return (
             <li key={t.name} className="tpl">
-              <div className="tpl-thumb">{t.thumb ? <img src={t.thumb} alt="" loading="lazy" /> : <span>{t.category}</span>}</div>
+              <button className="tpl-thumb" onClick={() => (t.app ? onUse(t.name) : onNodes(t.name, t.title))} aria-label={t.app ? `Usar ${t.title}` : `Abrir ${t.title} nos nós`}>
+                {t.thumb ? <img src={t.thumb} alt="" loading="lazy" /> : <span>{OBJECTIVE_NAME[t.objective]}</span>}
+              </button>
               <div className="tpl-body">
-                <h2>{t.title}</h2>
-                <p>{t.description}</p>
+                <h2 title={t.title}>{t.title}</h2>
+                <p title={t.description}>{t.summary}</p>
                 <small>
-                  {t.category}
-                  {t.size > 0 && ` · modelos ${gb(t.size)}`}
+                  {OBJECTIVE_NAME[t.objective]}
+                  {t.size > 0 && ` · ${gbs(t.size)}`}
+                  {f && (
+                    <>
+                      {' · '}
+                      <b className="tpl-fit" data-level={f.level} title={f.text}>
+                        {f.short}
+                      </b>
+                    </>
+                  )}
                 </small>
               </div>
               <div className="tpl-foot">
                 {p ? (
-                  <div className="tpl-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+                  <div className="tpl-progress" role="progressbar" aria-label={`Baixando ${t.title}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
                     <span>
-                      Baixando {p.index}/{p.count} · {pct}%
+                      Arquivo {p.index} de {p.count} · {pct}%
                     </span>
                     <i style={{ width: `${pct}%` }} />
                   </div>
-                ) : missing.length === 0 && t.inputs.length > 0 ? (
-                  <span className="tpl-status ok" title={`Falta: ${t.inputs.join(', ')}`}>
-                    Pronto · use uma imagem sua
-                  </span>
-                ) : missing.length === 0 ? (
-                  <span className="tpl-status ok">Pronto para usar</span>
-                ) : (
+                ) : missing.length ? (
                   <span className="tpl-status">
-                    Faltam {missing.length} {missing.length === 1 ? 'modelo' : 'modelos'}
+                    Faltam {missing.length} {missing.length === 1 ? 'arquivo' : 'arquivos'}
                   </span>
+                ) : (
+                  <span className="tpl-status ok">Pronto</span>
                 )}
                 {p ? (
-                  <button className="btn small" onClick={() => window.api.cancelDownload(t.name)}>Cancelar</button>
+                  <button className="btn small" onClick={() => window.api.cancelDownload(t.name)}>
+                    Cancelar
+                  </button>
                 ) : missing.length > 0 ? (
                   <button className="btn small" onClick={() => start(t.name)} title={missing.map(m => m.name).join('\n')}>
                     Baixar
                   </button>
                 ) : null}
-                <button className="btn small primary" onClick={() => onOpen(t.name, t.title)}>
-                  Abrir
-                </button>
+                {t.app ? (
+                  <>
+                    <button className="link" onClick={() => onNodes(t.name, t.title)} title="Abrir este fluxo no editor de nós">
+                      Ver nós
+                    </button>
+                    <button className="btn small" onClick={() => onUse(t.name)}>
+                      Usar
+                    </button>
+                  </>
+                ) : (
+                  <button className="btn small" onClick={() => onNodes(t.name, t.title)} title={t.appReason ?? undefined}>
+                    Abrir nos nós
+                  </button>
+                )}
               </div>
               {failed[t.name] && <p className="tpl-error">{failed[t.name]}</p>}
             </li>

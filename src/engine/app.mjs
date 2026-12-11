@@ -1,0 +1,165 @@
+// @ts-check
+// Modo App do Frames: qualquer fluxo pronto vira controles simples (texto, evitar, imagens de entrada, formato,
+// duração e seed) nas abas Imagem e Vídeo. Os nós continuam lá, a um clique.
+import { parseCatalog, toPrompt } from '../renderer/flow/graph.mjs'
+import { importFlow } from '../renderer/flow/import.mjs'
+import { isLink, put, samplerOf, textNode } from './image.mjs'
+
+/** @typedef {import('../renderer/flow/graph.mjs').Prompt} Prompt */
+
+/**
+ * @typedef {{ id: string, kind: 'text' | 'negative' | 'image' | 'format' | 'duration' | 'seed', label: string, value: unknown,
+ *   node?: string, field?: string, min?: number, max?: number }} Control
+ * @typedef {{ prompt: Prompt, controls: Control[], output: 'image' | 'video' | 'audio' | 'other', size: [number, number] | null,
+ *   fps: number, frameStep: number, unsupported: string | null }} AppSpec
+ */
+
+// Formatos oferecidos: a área (pixels) do fluxo original fica igual; muda só a proporção.
+export const APP_FORMATS = { '16:9': 16 / 9, '1:1': 1, '4:5': 4 / 5, '9:16': 9 / 16, '4:3': 4 / 3 }
+
+const VIDEO_OUT = /^(SaveVideo|SaveWEBM|SaveAnimatedWEBP|SaveAnimatedPNG|VHS_VideoCombine|CreateVideo)$/
+const IMAGE_OUT = /^(SaveImage|PreviewImage)$/
+const AUDIO_OUT = /^(SaveAudio|SaveAudioMP3|SaveAudioOpus|PreviewAudio)$/
+
+/** Valor atual de um campo, seguindo a ligação até um nó de valor (PrimitiveInt, PrimitiveStringMultiline...). @param {Prompt} prompt @param {unknown} v */
+function valueOf(prompt, v) {
+  for (let i = 0; i < 5 && isLink(v); i++) {
+    const src = prompt[/** @type {[string, number]} */ (v)[0]]
+    if (!src) return undefined
+    v = 'value' in src.inputs ? src.inputs.value : src.class_type === 'StringConcatenate' ? src.inputs.string_b : undefined
+  }
+  return v
+}
+
+/** Latente com tamanho: o que define largura, altura e (em vídeo) o número de quadros. @param {Prompt} prompt */
+function sizeNode(prompt) {
+  return Object.entries(prompt).find(([, n]) => 'width' in n.inputs && 'height' in n.inputs && !('upscale_method' in n.inputs) && /Latent/i.test(n.class_type))
+}
+
+/**
+ * Lê um fluxo pronto e descobre os controles do modo simples.
+ * @param {any} template fluxo pronto (.json do editor) @param {Record<string, any>} objectInfo
+ * @returns {AppSpec}
+ */
+export function appSpec(template, objectInfo) {
+  const catalog = parseCatalog(objectInfo)
+  const { nodes, edges } = importFlow(template, catalog)
+  const { prompt, errors } = toPrompt(nodes, edges, catalog)
+  const types = Object.values(prompt).map(n => n.class_type)
+  const output = types.some(t => VIDEO_OUT.test(t)) ? 'video' : types.some(t => IMAGE_OUT.test(t)) ? 'image' : types.some(t => AUDIO_OUT.test(t)) ? 'audio' : 'other'
+  /** @type {Control[]} */
+  const controls = []
+  const base = { prompt, controls, output: /** @type {AppSpec['output']} */ (output), size: /** @type {[number, number] | null} */ (null), fps: 0, frameStep: 1 }
+  if (Object.keys(errors).length) return { ...base, unsupported: 'Este fluxo não abre no modo simples: falta ligar entradas. Abra nos nós.' }
+  if (output === 'other' || output === 'audio') return { ...base, unsupported: 'O resultado deste fluxo (áudio, 3D ou texto) ainda não aparece no modo simples. Abra nos nós.' }
+  if (types.some(t => /^(LoadVideo|VHS_LoadVideo)/.test(t))) return { ...base, unsupported: 'Este fluxo usa um vídeo de entrada, que o modo simples ainda não recebe. Abra nos nós.' }
+
+  // Texto principal (e "evitar"): o que chega ao amostrador; sem amostrador, os campos de texto longo do fluxo.
+  const s = samplerOf(prompt)
+  const positive = s && textNode(prompt, catalog, s.positive)
+  const negative = s && textNode(prompt, catalog, s.negative)
+  const textField = (/** @type {any} */ n) => ('text' in n.inputs ? 'text' : 'prompt' in n.inputs ? 'prompt' : null)
+  /** @param {unknown} node */
+  const idOf = node => Object.keys(prompt).find(k => prompt[k] === node) ?? ''
+  // Só vira controle o texto que aceita ser trocado (não o que o fluxo calcula com switch ou gerador por LLM).
+  /** @param {any} node @param {string} field */
+  const settable = (node, field) => {
+    const probe = structuredClone(prompt)
+    return put(probe, probe[idOf(node)].inputs, field, 'x')
+  }
+  if (s && !(positive && textField(positive) && settable(positive, /** @type {string} */ (textField(positive))))) {
+    return { ...base, unsupported: 'O texto deste fluxo é montado por ele mesmo; o modo simples não consegue trocá-lo. Abra nos nós.' }
+  }
+  if (positive && textField(positive)) {
+    controls.push({ id: 'text', kind: 'text', label: 'Descrição', node: idOf(positive), field: /** @type {string} */ (textField(positive)), value: String(valueOf(prompt, positive.inputs[/** @type {string} */ (textField(positive))]) ?? '') })
+  } else {
+    // Sem texto ligado ao amostrador: o primeiro campo de texto longo do fluxo é a descrição.
+    for (const [id, n] of Object.entries(prompt)) {
+      const def = catalog[n.class_type]
+      const field = def?.inputs.find(i => i.widget?.kind === 'text' && i.widget.multiline && typeof n.inputs[i.name] === 'string')?.name
+      if (field) {
+        controls.push({ id: 'text', kind: 'text', label: 'Descrição', node: id, field, value: n.inputs[field] })
+        break
+      }
+    }
+  }
+  if (negative && negative !== positive && textField(negative) && settable(negative, /** @type {string} */ (textField(negative)))) {
+    controls.push({ id: 'negative', kind: 'negative', label: 'Evitar', node: idOf(negative), field: /** @type {string} */ (textField(negative)), value: String(valueOf(prompt, negative.inputs[/** @type {string} */ (textField(negative))]) ?? '') })
+  }
+
+  // Imagens de entrada.
+  let images = 0
+  for (const [id, n] of Object.entries(prompt)) {
+    if (n.class_type !== 'LoadImage' || typeof n.inputs.image !== 'string') continue
+    images++
+    controls.push({ id: `image:${id}`, kind: 'image', label: images === 1 ? 'Imagem de entrada' : `Imagem ${images}`, node: id, field: 'image', value: n.inputs.image })
+  }
+
+  // Formato (proporção mantendo a área do fluxo) e, em vídeo, duração.
+  const latent = sizeNode(prompt)
+  let fps = 0
+  let frameStep = 1
+  if (latent) {
+    const w = Number(valueOf(prompt, latent[1].inputs.width))
+    const h = Number(valueOf(prompt, latent[1].inputs.height))
+    if (w > 0 && h > 0) {
+      base.size = [w, h]
+      const ratio = w / h
+      const near = Object.entries(APP_FORMATS).sort((a, b) => Math.abs(a[1] - ratio) - Math.abs(b[1] - ratio))[0][0]
+      controls.push({ id: 'format', kind: 'format', label: 'Formato', value: near })
+    }
+    const length = Number(valueOf(prompt, latent[1].inputs.length))
+    fps = Number(Object.values(prompt).map(n => valueOf(prompt, n.inputs.fps ?? n.inputs.frame_rate)).find(v => Number(v) > 0) ?? 0)
+    if (output === 'video' && length > 1 && fps > 0) {
+      // Modelos de vídeo pedem quadros em múltiplos de 8 ou 4 (+1); segue o padrão do próprio fluxo.
+      frameStep = (length - 1) % 8 === 0 ? 8 : (length - 1) % 4 === 0 ? 4 : 1
+      controls.push({ id: 'duration', kind: 'duration', label: 'Duração', value: Math.max(1, Math.round((length - 1) / fps)), min: 1, max: 10 })
+    }
+  }
+  if (Object.values(prompt).some(n => ['seed', 'noise_seed'].some(k => k in n.inputs && !isLink(n.inputs[k])))) {
+    controls.push({ id: 'seed', kind: 'seed', label: 'Seed', value: null })
+  }
+  return { ...base, fps, frameStep, unsupported: controls.some(c => c.kind === 'text' || c.kind === 'image') ? null : 'Este fluxo não tem texto nem imagem para o modo simples. Abra nos nós.' }
+}
+
+/** Lado em pixels, múltiplo de 16 (aceito pelos modelos atuais). @param {number} n */
+const snap16 = n => Math.max(256, Math.round(n / 16) * 16)
+
+/**
+ * Pedido pronto para o motor com os valores do usuário.
+ * @param {AppSpec} spec
+ * @param {{ text?: string, negative?: string, images?: Record<string, string>, format?: string, seconds?: number, seed?: number }} v
+ *   images: id do controle de imagem -> nome do arquivo já enviado ao motor
+ */
+export function appPrompt(spec, v) {
+  const prompt = structuredClone(spec.prompt)
+  for (const c of spec.controls) {
+    const node = c.node ? prompt[c.node] : undefined
+    if (c.kind === 'text' && node && typeof v.text === 'string') put(prompt, node.inputs, /** @type {string} */ (c.field), v.text)
+    else if (c.kind === 'negative' && node && v.negative?.trim()) put(prompt, node.inputs, /** @type {string} */ (c.field), v.negative)
+    else if (c.kind === 'image' && node && v.images?.[c.id]) node.inputs.image = v.images[c.id]
+  }
+  if (spec.size && v.format && v.format in APP_FORMATS) {
+    const area = spec.size[0] * spec.size[1]
+    const ratio = APP_FORMATS[/** @type {keyof typeof APP_FORMATS} */ (v.format)]
+    const width = snap16(Math.sqrt(area * ratio))
+    const height = snap16(Math.sqrt(area / ratio))
+    // Só o latente e os nós que dependem da resolução (agendadores, amostragem do modelo); recortes e máscaras ficam.
+    const latent = sizeNode(prompt)?.[1]
+    for (const node of Object.values(prompt)) {
+      if ((node === latent || /Scheduler|ModelSampling/.test(node.class_type)) && 'width' in node.inputs && 'height' in node.inputs) {
+        put(prompt, node.inputs, 'width', width, true)
+        put(prompt, node.inputs, 'height', height, true)
+      }
+    }
+  }
+  if (spec.fps && v.seconds) {
+    const latent = sizeNode(prompt)
+    const seconds = Math.min(10, Math.max(1, Math.round(v.seconds)))
+    if (latent) put(prompt, latent[1].inputs, 'length', Math.round((seconds * spec.fps) / spec.frameStep) * spec.frameStep + 1, true)
+  }
+  const seed = typeof v.seed === 'number' && Number.isSafeInteger(v.seed) && v.seed >= 0 ? v.seed : Math.floor(Math.random() * 2 ** 32)
+  for (const node of Object.values(prompt)) for (const k of ['seed', 'noise_seed']) if (k in node.inputs && !isLink(node.inputs[k])) node.inputs[k] = seed
+  for (const node of Object.values(prompt)) if (typeof node.inputs.filename_prefix === 'string') node.inputs.filename_prefix = node.inputs.filename_prefix.replace(/ComfyUI/g, 'Frames')
+  return { prompt, seed }
+}

@@ -1,6 +1,6 @@
 // @ts-check
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, protocol, session, shell } from 'electron'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statfsSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { checkpoints, options, runGraph, txt2img } from './engine/client.mjs'
@@ -10,6 +10,7 @@ import { ENGINE_TAG, enginePaths, framesHome, install, installPlan, rollbackEngi
 import { pngText } from './renderer/flow/import.mjs'
 import { parseCatalog } from './renderer/flow/graph.mjs'
 import { adjustImage, IMAGE_TEMPLATES, imagePrompt } from './engine/image.mjs'
+import { appPrompt, appSpec } from './engine/app.mjs'
 import { memoryArgs, memoryMode, startEngine } from './engine/run.mjs'
 import { EXTENSIONS, extensionsFor, installExtension, readExtensions, removeExtension, setExtensionEnabled, startWithExtensions } from './engine/extensions.mjs'
 import os from 'node:os'
@@ -618,7 +619,22 @@ handle('frames:flow-save', async (_e, name, content) => {
 // Fluxos prontos: os modelos de fluxo que vêm com o motor, só os que rodam no PC (sem nó de serviço pago).
 
 /** @typedef {{ name: string, url: string, directory: string }} ModelFile */
-/** @typedef {{ name: string, title: string, description: string, category: string, tags: string[], size: number, thumb: string | null, models: ModelFile[], inputs: string[] }} Template */
+/**
+ * objective: para que serve, na língua do Frames; app: em qual aba roda no modo simples (null: só nos nós, com o motivo).
+ * @typedef {{ name: string, title: string, description: string, summary: string, category: string, objective: Objective, tags: string[],
+ *   size: number, thumb: string | null, models: ModelFile[], inputs: string[], app: 'image' | 'video' | null, appReason: string | null }} Template
+ * @typedef {'create' | 'edit' | 'video' | 'tools' | 'other'} Objective
+ */
+
+/** Objetivo de um fluxo, a partir da categoria do motor e de ele receber imagem. @param {string} category @param {boolean} takesImage @returns {Objective} */
+const objectiveOf = (category, takesImage) =>
+  category === 'Imagem' ? (takesImage ? 'edit' : 'create') : category === 'Personagens e avatares' ? 'edit' : category === 'Vídeo' ? 'video' : /^Ferramentas/.test(category) ? 'tools' : 'other'
+
+/** Primeira frase da descrição, curta. @param {string} text */
+const summaryOf = text => {
+  const first = text.split(/(?<=[.!?])\s/)[0].trim()
+  return first.length > 140 ? `${first.slice(0, 137).trimEnd()}…` : first
+}
 
 const rebrand = (/** @type {unknown} */ s) => String(s ?? '').replace(/ComfyUI/g, 'Frames')
 
@@ -655,9 +671,12 @@ const loadTemplates = () =>
     /** @type {Template[]} */
     const list = []
     const seen = new Set()
+    let work = 0
     for (const group of JSON.parse(readFileSync(file, 'utf8'))) {
       for (const t of group.templates ?? []) {
         if (seen.has(t.name) || t.name.startsWith('api_') || t.openSource === false) continue
+        // Ler e montar ~280 fluxos leva perto de 1 s: cede a vez a cada 10 para a interface não travar.
+        if (++work % 10 === 0) await new Promise(r => setImmediate(r))
         seen.add(t.name)
         const json = path.join(templatesDir, `${t.name}.json`)
         if (!existsSync(json)) continue
@@ -666,17 +685,31 @@ const loadTemplates = () =>
         // Nó de serviço pago (conta e cobrança fora do Frames): o fluxo fica de fora.
         if (types.some(ty => String(known[ty]?.python_module ?? '').startsWith('comfy_api_nodes'))) continue
         const thumb = thumbFiles().has(`${t.name}-1.webp`) ? `frames://template/${encodeURIComponent(`${t.name}-1.webp`)}` : null
+        // Modo simples: em qual aba roda, ou por que só nos nós.
+        /** @type {{ output: string, unsupported: string | null }} */
+        let spec
+        try {
+          spec = appSpec(wf, known)
+        } catch {
+          spec = { output: 'other', unsupported: 'Este fluxo não abre no modo simples. Abra nos nós.' }
+        }
+        const description = rebrand(t.description)
+        const inputs = (t.io?.inputs ?? []).map((/** @type {any} */ i) => String(i.file)).filter(Boolean)
         list.push({
           name: t.name,
           title: rebrand(t.title ?? t.name),
-          description: rebrand(t.description),
+          description,
+          summary: summaryOf(description),
           category: String(group.title ?? ''),
+          objective: objectiveOf(String(group.title ?? ''), inputs.length > 0),
+          app: spec.unsupported ? null : spec.output === 'video' ? 'video' : 'image',
+          appReason: spec.unsupported,
           tags: (t.tags ?? []).map(String),
           size: Number(t.size) || 0,
           thumb,
           models: templateModels(wf),
           // Imagens de exemplo que o fluxo carrega (nós de carregar imagem).
-          inputs: (t.io?.inputs ?? []).map((/** @type {any} */ i) => String(i.file)).filter(Boolean),
+          inputs,
         })
       }
     }
@@ -720,6 +753,109 @@ handle('frames:template-json', async (_e, name) => {
     if (from && !existsSync(to)) copyFileSync(from, to)
   }
   return JSON.parse(readFileSync(path.join(templatesDir, `${t.name}.json`), 'utf8'))
+})
+
+// Modo App: um fluxo pronto nas abas Imagem e Vídeo, com controles simples em vez de nós.
+
+/** Fluxo pronto que roda no modo simples, com o que falta baixar. @param {unknown} name */
+async function appTemplate(name) {
+  const t = (await loadTemplates()).find(x => x.name === String(name))
+  if (!t) throw new Error('Fluxo pronto não encontrado.')
+  if (!t.app) throw new Error(t.appReason ?? 'Este fluxo não abre no modo simples.')
+  const have = await installed(t.models.map(m => m.directory))
+  const missing = t.models.filter(m => !have.get(m.directory)?.has(m.name))
+  return { t, missing }
+}
+
+handle('frames:app-spec', async (_e, name) => {
+  await boot()
+  if (!engine) throw new Error('O motor não está ligado.')
+  const { t, missing } = await appTemplate(name)
+  const spec = appSpec(readTemplate(t.name), await (catalog ??= fetch(`${engine.url}/object_info`).then(r => r.json())))
+  return {
+    name: t.name,
+    title: t.title,
+    summary: t.summary,
+    thumb: t.thumb,
+    app: t.app,
+    size: t.size,
+    missing: missing.map(m => m.name),
+    // Só o que a tela precisa de cada controle (nó e campo ficam aqui).
+    controls: spec.controls.map(c => ({ id: c.id, kind: c.kind, label: c.label, value: c.value, min: c.min, max: c.max })),
+  }
+})
+
+handle('frames:run-app', async (_e, name, input) => {
+  await boot()
+  if (!engine) throw new Error('O motor não está ligado.')
+  const { t, missing } = await appTemplate(name)
+  if (missing.length) throw new Error(`Baixe os modelos deste fluxo antes (faltam ${missing.length}).`)
+  const spec = appSpec(readTemplate(t.name), await (catalog ??= fetch(`${engine.url}/object_info`).then(r => r.json())))
+  // Imagens de entrada: novas (bytes, enviadas ao motor) ou reaproveitadas de uma geração anterior (nome na pasta de entrada).
+  /** @type {Record<string, string>} */
+  const images = {}
+  for (const c of spec.controls.filter(x => x.kind === 'image')) {
+    const given = input?.images?.[c.id]
+    if (given?.bytes) images[c.id] = await uploadImage(given.bytes, 'frames_app')
+    else if (given?.name) {
+      const reuse = path.basename(String(given.name))
+      if (!existsSync(path.join(inputDir, reuse))) throw new Error('Uma imagem de entrada daquela geração não está mais no computador.')
+      images[c.id] = reuse
+    } else throw new Error(`Escolha a ${c.label.toLowerCase()}.`)
+  }
+  const text = String(input?.text ?? '').slice(0, 5000)
+  if (spec.controls.some(c => c.kind === 'text') && !text.trim()) throw new Error('Escreva o que você quer gerar.')
+  const { prompt, seed } = appPrompt(spec, {
+    text,
+    negative: String(input?.negative ?? '').slice(0, 5000),
+    images,
+    format: typeof input?.format === 'string' ? input.format : undefined,
+    seconds: Number(input?.seconds) || undefined,
+    seed: Number.isSafeInteger(input?.seed) && input.seed >= 0 ? input.seed : undefined,
+  })
+  const job = track('create')
+  const started = Date.now()
+  const outputs = await runGraph(
+    engine.url,
+    prompt,
+    (done, total) => send('frames:progress', { done, total }),
+    ({ mime, bytes }) => send('frames:preview', `data:${mime};base64,${bytes.toString('base64')}`),
+    undefined,
+    job.queued,
+    { signal: job.signal },
+  ).finally(job.done)
+  const files = outputs.filter(o => o.type === 'output' && !o.subfolder)
+  if (!files.length) throw new Error('O motor terminou sem devolver resultado.')
+  const seconds = Math.round((Date.now() - started) / 1000)
+  const frames = Number(firstValue(prompt, ['length']))
+  const fps = Number(firstValue(prompt, ['fps', 'frame_rate']))
+  /** @type {Entry[]} */
+  const entries = files.map(f => {
+    const video = /\.(mp4|webm|mov)$/i.test(f.filename)
+    const [width, height] = video ? [Number(firstValue(prompt, ['width']) ?? 0), Number(firstValue(prompt, ['height']) ?? 0)] : pngSize(f.bytes)
+    return {
+      ...(video ? { kind: /** @type {const} */ ('video'), ...(frames > 0 && fps > 0 ? { duration: Math.round((frames / fps) * 10) / 10 } : {}) } : {}),
+      file: f.filename,
+      prompt: text || t.title,
+      seed,
+      steps: Number(firstValue(prompt, ['steps']) ?? 0) || 0,
+      cfg: Number(firstValue(prompt, ['cfg']) ?? 0) || 0,
+      width,
+      height,
+      model: t.title,
+      seconds,
+      at: Date.now(),
+      graph: prompt,
+      engine: ENGINE_TAG,
+      // Com as imagens usadas (nome na pasta de entrada): Variação e Usar configurações reaproveitam.
+      params: keepParams(
+        input?.params?.request ? { ...input.params, request: { ...input.params.request, images: Object.fromEntries(Object.entries(images).map(([k, v]) => [k, { name: v }])) } } : undefined,
+      ),
+      startImage: Object.values(images)[0] ?? null,
+    }
+  })
+  addHistory(entries)
+  return entries
 })
 
 /** Downloads em andamento, por fluxo. @type {Map<string, AbortController>} */
@@ -864,6 +1000,70 @@ handle('frames:generate-video', async (_e, input) => {
 handle('frames:download-cancel', (_e, name) => downloads.get(name)?.abort())
 
 handle('frames:reveal', (_e, name) => shell.showItemInFolder(outputFile(name)))
+
+// Página Modelos: tudo o que o motor enxerga no disco, por pasta, com tamanho e onde está.
+const MODEL_FOLDERS = ['checkpoints', 'diffusion_models', 'unet', 'loras', 'text_encoders', 'clip', 'vae', 'upscale_models', 'controlnet', 'model_patches', 'clip_vision']
+
+/** Pastas de modelos: a do Frames e as de outras instalações (extra_model_paths.yaml, formato do motor). @param {string} folder */
+function modelDirs(folder) {
+  const dirs = [{ dir: path.join(data, 'models', folder), own: true }]
+  const yaml = path.join(home, 'extra_model_paths.yaml')
+  if (!existsSync(yaml)) return dirs
+  // shortcut: lê só "base_path" e "pasta: caminho" de uma linha por seção; listas com "|" ficam de fora até alguém precisar.
+  let base = ''
+  for (const line of readFileSync(yaml, 'utf8').split(/\r?\n/)) {
+    const m = /^\s+([\w-]+):\s*(.+?)\s*$/.exec(line)
+    if (!m) continue
+    if (m[1] === 'base_path') base = m[2]
+    else if (m[1] === folder && base) dirs.push({ dir: path.resolve(base, m[2]), own: false })
+  }
+  return dirs
+}
+
+handle('frames:model-files', async () => {
+  await boot()
+  if (!engine) throw new Error('O motor não está ligado.')
+  // Quais arquivos são de qual modelo atual da aba Imagem (para "Usar").
+  const images = (await loadTemplates()).filter(t => IMAGE_TEMPLATES.includes(t.name))
+  const out = []
+  for (const folder of MODEL_FOLDERS) {
+    const res = await fetch(`${engine.url}/models/${encodeURIComponent(folder)}`)
+    if (!res.ok) continue
+    for (const name of /** @type {string[]} */ (await res.json())) {
+      const found = modelDirs(folder).map(d => ({ ...d, file: path.join(d.dir, name) })).find(d => existsSync(d.file))
+      const tpl = images.find(t => t.models.some(m => m.name === path.basename(name)))
+      out.push({
+        folder,
+        name,
+        bytes: found ? statSync(found.file).size : 0,
+        own: !!found?.own,
+        use: folder === 'checkpoints' ? 'ckpt' : tpl && folder !== 'text_encoders' && folder !== 'vae' ? `tpl:${tpl.name}` : null,
+      })
+    }
+  }
+  return out
+})
+
+// Remove um modelo da pasta do Frames (arquivo apagado de vez; a interface confirma antes). Outras instalações não.
+handle('frames:model-remove', async (_e, folder, name) => {
+  if (!MODEL_FOLDERS.includes(String(folder))) throw new Error('Pasta de modelo desconhecida.')
+  const dir = path.join(data, 'models', String(folder))
+  const file = path.resolve(dir, String(name))
+  if (!file.startsWith(dir + path.sep) || !existsSync(file)) throw new Error('Esse modelo não está na pasta do Frames.')
+  if (jobs.size) throw new Error('Espere a geração terminar para remover modelos.')
+  // No Windows, modelo carregado pelo motor fica travado: pede para ele soltar os modelos da memória antes.
+  if (engine) await fetch(`${engine.url}/free`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }) }).catch(() => {})
+  try {
+    rmSync(file)
+  } catch {
+    throw new Error('O motor ainda está usando esse modelo. Tente de novo em alguns segundos.')
+  }
+  // O motor guarda a lista de modelos: lê de novo.
+  catalog = undefined
+  const info = booting && (await booting.catch(() => undefined))
+  if (info && engine) info.models = await checkpoints(engine.url)
+  return info ?? null
+})
 
 handle('frames:models-folder', async (_e, kind) => {
   const folder = path.join(data, 'models', kind === 'loras' ? 'loras' : 'checkpoints')

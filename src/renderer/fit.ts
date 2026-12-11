@@ -1,0 +1,16 @@
+// Cabe na placa? Download inteiro (modelo, texto e VAE) contra a memória da placa e do PC, os dois lidos do motor e do sistema.
+// Usado no seletor de modelo, na galeria de fluxos prontos, no Modo App e na página Modelos.
+
+export type Fit = { level: 'ok' | 'slow' | 'no'; short: string; text: string }
+
+export const gbs = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1).replace('.', ',')} GB`
+/** Tamanho de arquivo: MB abaixo de 1 GB (um VAE de 300 MB não vira "0,3 GB" nem um arquivo pequeno "0,0 GB"). */
+export const size = (bytes: number) => (bytes < 2 ** 30 ? `${Math.max(1, Math.round(bytes / 2 ** 20))} MB` : gbs(bytes))
+
+export function fitOf(bytes: number, vramGb: number, ramGb: number): Fit | null {
+  if (!vramGb || !bytes) return null
+  const need = bytes / 2 ** 30
+  if (need <= vramGb) return { level: 'ok', short: 'Cabe na placa', text: `Cabe na placa de ${vramGb} GB` }
+  if (need <= vramGb + ramGb / 2) return { level: 'slow', short: 'Fica lento', text: `Fica lento: maior que a placa de ${vramGb} GB, parte roda na memória do PC` }
+  return { level: 'no', short: 'Não cabe', text: `Não cabe: pede ${gbs(bytes)}, a placa tem ${vramGb} GB e o PC ${ramGb} GB` }
+}

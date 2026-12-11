@@ -1,6 +1,6 @@
 // Prova de tela: abre o app de verdade, gera imagens e salva prints em .verify/.
 // Uso: npm run verify   (dirige o Electron pelo protocolo de depuração do Chrome, sem dependência extra)
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { enginePaths, framesHome } from '../src/engine/install.mjs'
 import { launch, sleep } from './cdp.mjs'
@@ -8,6 +8,10 @@ import { launch, sleep } from './cdp.mjs'
 const PROMPTS = ['portrait of a red fox in the snow, soft morning light, wildlife photo', 'a small wooden cabin by a mountain lake at dawn, mist, landscape photo']
 
 mkdirSync('.verify', { recursive: true })
+// Arquivo de modelo de mentira, só para provar o Remover da página Modelos (o verify apaga pela tela).
+const dummy = path.join(enginePaths(framesHome()).data, 'models', 'vae', 'frames_teste_verify.safetensors')
+mkdirSync(path.dirname(dummy), { recursive: true })
+writeFileSync(dummy, Buffer.alloc(1024))
 let app
 
 try {
@@ -188,19 +192,34 @@ try {
   await js('document.querySelectorAll(".top .tabs button")[1].click()')
   await sleep(300)
   await shot('04-video')
-  await js('document.querySelectorAll(".nav-item")[1].click()')
+  // Lateral pelo texto do item (pela posição, um item novo no menu trocava as telas sem o teste perceber).
+  const nav = text => js(`(() => { const b = [...document.querySelectorAll('.nav-item')].find(b => b.innerText.trim() === ${JSON.stringify(text)}); if (!b) throw new Error('Item da lateral sumiu: ${text}'); b.click() })()`)
+  await nav('Histórico')
+  await waitFor('página Histórico', '/Histórico/.test(document.querySelector(".page > header h1")?.innerText ?? "")', 10)
   await sleep(600)
   await shot('08-historico-pagina')
-  await js('document.querySelectorAll(".nav-item")[2].click()')
+  await nav('Favoritos')
+  await waitFor('página Favoritos', '/Favoritos/.test(document.querySelector(".page > header h1")?.innerText ?? "")', 10)
   await sleep(600)
   await shot('11-favoritos')
 
-  // Fluxos prontos: galeria com os fluxos que rodam no PC, busca e abrir no editor (sem baixar nada aqui).
-  await js('[...document.querySelectorAll(".nav-item")].find(b => b.innerText.includes("Fluxos prontos")).click()')
+  // Fluxos prontos por objetivo: selo de placa, filtro "Cabe na minha placa", grade densa.
+  await nav('Fluxos prontos')
   await waitFor('galeria de fluxos prontos', 'document.querySelectorAll(".tpl").length > 100', 60)
   await sleep(1500)
-  console.log('galeria:', await js('document.querySelector(".templates > header span").innerText'), '| prontos:', await js('[...document.querySelectorAll(".tpl-status.ok")].length'), '| com miniatura:', await js('document.querySelectorAll(".tpl-thumb img").length'), '| texto ComfyUI visível:', await js('/comfyui/i.test(document.body.innerText) ? "sim" : "nenhum"'))
+  const columns = await js('getComputedStyle(document.querySelector(".tpl-grid")).gridTemplateColumns.split(" ").length')
+  console.log('galeria:', await js('document.querySelector(".templates > header span").innerText'), '| colunas:', columns, '| objetivos:', await js('[...document.querySelectorAll(".chips button")].map(b => b.innerText.replace(/\\s+/g, " ")).join(" / ")'), '| com selo de placa:', await js('document.querySelectorAll(".tpl-fit").length'), '| texto ComfyUI visível:', await js('/comfyui/i.test(document.body.innerText) ? "sim" : "nenhum"'))
+  if (columns < 3) throw new Error(`Galeria com ${columns} colunas; esperado 3 ou mais.`)
   await shot('18-fluxos-prontos')
+  const allTpl = await js('document.querySelectorAll(".tpl").length')
+  await js('[...document.querySelectorAll(".tpl-ready")].find(l => l.innerText.includes("Cabe na minha placa")).querySelector("input").click()')
+  await sleep(500)
+  console.log('filtro "Cabe na minha placa":', allTpl, '->', await js('document.querySelectorAll(".tpl").length'), 'fluxos')
+  await js('[...document.querySelectorAll(".tpl-ready")].find(l => l.innerText.includes("Cabe na minha placa")).querySelector("input").click()')
+  await js('[...document.querySelectorAll(".chips button")].find(b => b.innerText.startsWith("Vídeo")).click()')
+  await sleep(500)
+  await shot('18b-galeria-video')
+  await js('[...document.querySelectorAll(".chips button")].find(b => b.innerText.startsWith("Todos")).click()')
   await js(`(() => {
     const i = document.querySelector('.tpl-search')
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'wan 2.2 5B')
@@ -209,7 +228,7 @@ try {
   await sleep(600)
   console.log('busca "wan 2.2 5B":', await js('[...document.querySelectorAll(".tpl h2")].map(h => h.innerText).join(" | ")'))
   await shot('19-busca-fluxos')
-  await js('document.querySelector(".tpl .btn.primary").click()')
+  await js('[...document.querySelector(".tpl").querySelectorAll(".link")].find(b => b.innerText === "Ver nós").click()')
   await waitFor('fluxo pronto aberto no editor', 'document.querySelector(".flow-note")?.innerText.includes("aberto")', 30)
   await sleep(1200)
   console.log('fluxo pronto no editor:', await js('document.querySelector(".flow-name").value'), '->', await js('document.querySelector(".flow-note").innerText'))
@@ -243,10 +262,51 @@ try {
   }
   await js('document.querySelectorAll(".top .tabs button")[0].click()')
   await sleep(400)
-  await js('document.querySelectorAll(".nav-item")[3].click()')
-  await sleep(300)
+
+  // Modo App: "Usar" no Z-Image Turbo Int8 (baixado) cai na aba Imagem com os controles dele e gera.
+  const useTemplate = async title => {
+    await nav('Fluxos prontos')
+    await waitFor('galeria', 'document.querySelectorAll(".tpl").length > 100', 60)
+    await js(`(() => {
+      const card = [...document.querySelectorAll('.tpl')].find(c => c.querySelector('h2')?.innerText.startsWith(${JSON.stringify(title)}))
+      if (!card) throw new Error('Fluxo pronto sumiu da galeria: ${title}')
+      ;[...card.querySelectorAll('.btn')].find(b => b.innerText === 'Usar').click()
+    })()`)
+    await waitFor('Modo App aberto', `document.querySelector('.app-head b')?.innerText.startsWith(${JSON.stringify(title)})`, 30)
+    await sleep(600)
+  }
+  await useTemplate('Z-Image-Turbo Int8')
+  console.log('modo app:', await js('document.querySelector(".app-head b").innerText'), '| aba:', await js('document.querySelector(".app > .top .tabs button[aria-pressed=true]")?.innerText'), '| controles:', await js('[...document.querySelectorAll(".panel .field > span, .panel .field legend")].map(e => e.innerText.split("\\n")[0]).join(", ")'))
+  const beforeApp = await generate('a red fox sitting in fresh snow, soft morning light, wildlife photo')
+  await waitFor('imagem do Modo App', `!!document.querySelector(".result img") && document.querySelector(".result img").src !== ${JSON.stringify(beforeApp)} || !!document.querySelector(".error")`, 600)
+  await sleep(1200)
+  console.log('gerado no Modo App:', await js('document.querySelector(".error")?.innerText ?? document.querySelector(".caption-meta").innerText'))
+  if (await js('!!document.querySelector(".error")')) throw new Error('Gerar no Modo App falhou.')
+  await shot('35-modo-app')
+  // Fluxo com modelos faltando: aviso único com total, cabe na placa e Baixar tudo (nada é baixado aqui).
+  await useTemplate('FLUX.2 [Klein] 4B')
+  await waitFor('aviso de modelos faltando', '!!document.querySelector(".app-missing") && [...document.querySelectorAll(".app-missing .btn")].some(b => b.innerText.includes("Baixar tudo"))', 10)
+  console.log('modelos faltando:', await js('document.querySelector(".app-missing").innerText.replace(/\\n/g, " · ")'), '| Gerar habilitado:', await js('!document.querySelector(".composer .btn.primary").disabled'))
+  await shot('36-baixar-tudo')
+  await js('[...document.querySelectorAll(".app-links .link")].find(b => b.innerText === "Fechar fluxo").click()')
+  await sleep(400)
+
+  // Modelos: tudo no disco por papel, com tamanho e cabe na placa; remover um arquivo de teste (nenhum modelo de verdade).
+  await nav('Modelos')
+  await waitFor('página Modelos', '/Modelos/.test(document.querySelector(".page > header h1")?.innerText ?? "") && document.querySelectorAll(".model-row").length > 0', 30)
+  await sleep(800)
+  console.log('modelos:', await js('document.querySelector(".page > header span").innerText'), '| grupos:', await js('[...document.querySelectorAll(".model-group h2")].map(h => h.innerText).join(", ")'))
   await shot('09-modelos')
-  await js('document.querySelectorAll(".nav-item")[0].click()')
+  const testFile = 'frames_teste_verify.safetensors'
+  if (await js(`[...document.querySelectorAll('.model-row')].some(r => r.innerText.includes('frames_teste_verify'))`)) {
+    await js(`[...[...document.querySelectorAll('.model-row')].find(r => r.innerText.includes('frames_teste_verify')).querySelectorAll('.btn')].find(b => b.innerText === 'Remover').click()`)
+    await waitFor('confirmação de remover', '!!document.querySelector(".model-row .ext-confirm")', 5)
+    await shot('37-remover-modelo')
+    await js(`[...document.querySelectorAll('.model-row .ext-confirm .btn')].find(b => b.innerText === 'Apagar').click()`)
+    await waitFor('arquivo de teste removido', `![...document.querySelectorAll('.model-row')].some(r => r.innerText.includes('frames_teste_verify'))`, 20)
+    console.log('remover modelo: arquivo de teste', existsSync(path.join(enginePaths(framesHome()).data, 'models', 'vae', testFile)) ? 'AINDA EXISTE' : 'apagado do disco')
+  } else throw new Error('O arquivo de teste não apareceu na página Modelos.')
+  await nav('Início')
   await sleep(600)
   await shot('00-inicio')
 

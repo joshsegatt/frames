@@ -10,8 +10,10 @@ import { FlowEditor } from './flow/FlowEditor'
 import { Galaxy } from './Galaxy'
 import { Templates } from './Templates'
 import { Extensions } from './Extensions'
+import { Models } from './Models'
+import { fitOf as fitOf_ } from './fit'
 import { VIDEO_SIZES } from '../engine/video.mjs'
-import type { BootInfo, Entry, GenerateParams, ImageModel, MemorySetting, SavedParams, Status, VideoParams, VideoStatus } from './frames'
+import type { AppInfo, AppRequest, BootInfo, Entry, GenerateParams, ImageModel, MemorySetting, SavedParams, Status, VideoParams, VideoStatus } from './frames'
 
 type View = 'image' | 'video' | 'flow' | 'history' | 'favorites' | 'models' | 'templates' | 'settings' | 'extensions'
 
@@ -226,8 +228,14 @@ export function App() {
   const [memoryBusy, setMemoryBusy] = useState(false)
   // Extensão para abrir em destaque na tela Extensões (vinda do editor: "este fluxo precisa da extensão X").
   const [extFocus, setExtFocus] = useState<string | null>(null)
+  // Modo App: um fluxo pronto aberto no modo simples, com os controles dele no painel.
+  const [app, setApp] = useState<AppInfo | null>(null)
+  const [appImages, setAppImages] = useState<Record<string, { url: string; bytes: Uint8Array | null; name: string }>>({})
+  const [appFormat, setAppFormat] = useState('1:1')
+  const [appSeconds, setAppSeconds] = useState(3)
   const isVideo = view === 'video'
-  const showPanel = view === 'image' || (isVideo && !!videoStatus?.ready)
+  const appActive = !!app && view === app.app
+  const showPanel = view === 'image' || (isVideo && (appActive || !!videoStatus?.ready))
 
   const start = () => {
     setBootError('')
@@ -282,7 +290,7 @@ export function App() {
         .then(list => {
           setImageModels(list)
           // Sem checkpoint instalado: começa no primeiro modelo atual já baixado.
-          setModel(m => m || (list.find(t => !t.missing) ? TPL + list.find(t => !t.missing)!.name : ''))
+          setModel(m => m || boot.models[0] || (list.find(t => !t.missing) ? TPL + list.find(t => !t.missing)!.name : ''))
         })
         .catch(() => {})
     load()
@@ -294,6 +302,15 @@ export function App() {
       }
     })
   }, [boot])
+
+  // Baixar tudo no Modo App: ao terminar, o painel lê de novo o que ainda falta.
+  useEffect(() => {
+    if (!app) return
+    const name = app.name
+    return window.api.onDownload(ev => {
+      if (ev.template === name && !('received' in ev)) window.api.appSpec(name).then(setApp).catch(() => {})
+    })
+  }, [app?.name]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!busy) return
@@ -314,7 +331,15 @@ export function App() {
   const tplName = model.startsWith(TPL) ? model.slice(TPL.length) : null
   const tpl = tplName ? imageModels.find(t => t.name === tplName) : undefined
   const takesImage = tplName ? !!tpl?.img2img : !!model
-  const canGenerate = !!boot && !busy && prompt.trim().length > 0 && (isVideo ? !!videoStatus?.ready : !!model && (!tplName || tpl?.missing === 0))
+  const appHas = (kind: AppInfo['controls'][number]['kind']) => !!app?.controls.some(c => c.kind === kind)
+  const appReady =
+    appActive &&
+    app!.missing.length === 0 &&
+    (!appHas('text') || prompt.trim().length > 0) &&
+    app!.controls.filter(c => c.kind === 'image').every(c => appImages[c.id])
+  const canGenerate = appActive
+    ? !!boot && !busy && appReady
+    : !!boot && !busy && prompt.trim().length > 0 && (isVideo ? !!videoStatus?.ready : !!model && (!tplName || tpl?.missing === 0))
   const chosenStyle = STYLES.find(s => s.key === style)
   const fmt = FORMATS.find(f => f.key === format)!
   const [outW, outH] = quality === 'draft' ? fmt.size.map(n => snap(n * 0.75)) : fmt.size
@@ -333,6 +358,27 @@ export function App() {
     const styled = chosenStyle ? `${prompt.trim()}, ${chosenStyle.add}` : prompt
     const ui = saved?.ui ?? { prompt, style }
     try {
+      if (saved ? saved.kind === 'app' : appActive) {
+        const request: Omit<AppRequest, 'images'> =
+          saved?.kind === 'app'
+            ? { ...saved.request, seed: null }
+            : {
+                template: app!.name,
+                text: appHas('text') ? styled : '',
+                negative,
+                format: appHas('format') ? appFormat : undefined,
+                seconds: appHas('duration') ? appSeconds : undefined,
+                seed: seed === '' ? null : Number(seed),
+              }
+        const images: AppRequest['images'] =
+          saved?.kind === 'app'
+            ? (saved.request.images ?? {})
+            : Object.fromEntries(Object.entries(appImages).map(([k, v]) => [k, v.bytes ? { bytes: v.bytes } : { name: v.name }]))
+        const entries = await window.api.runApp(request.template, { ...request, images, params: { kind: 'app', request, ui } })
+        setHistory(list => [...entries, ...list.filter(e => !entries.some(n => n.file === e.file))])
+        transition(() => setCurrent(entries[0]))
+        return
+      }
       if (saved ? saved.kind === 'video' : isVideo) {
         const request: Omit<VideoParams, 'image' | 'imageName' | 'params'> =
           saved?.kind === 'video'
@@ -395,6 +441,10 @@ export function App() {
     setPrompt(p.ui.prompt)
     setStyle(p.ui.style)
     setNegative(p.request.negative)
+    if (p.kind === 'app') {
+      openApp(p.request.template, p.request)
+      return
+    }
     if (p.kind === 'image') {
       const r = p.request
       setModel(r.template ? TPL + r.template : r.model)
@@ -409,7 +459,7 @@ export function App() {
       setLora(r.lora?.name ?? '')
       if (r.lora) setLoraStrength(r.lora.strength)
       if (view !== 'image') go('image')
-    } else {
+    } else if (p.kind === 'video') {
       const r = p.request
       setVFormat(r.format)
       setVQuality(r.quality)
@@ -460,6 +510,41 @@ export function App() {
     setCurrent(c => (c && c.file === entry.file ? { ...c, fav: !entry.fav } : c))
   }
 
+  // Abre um fluxo pronto no modo simples (aba Imagem ou Vídeo). Com request: volta as configurações de um resultado.
+  async function openApp(name: string, request?: Extract<SavedParams, { kind: 'app' }>['request']) {
+    try {
+      const info = await window.api.appSpec(name)
+      const value = (kind: string) => info.controls.find(c => c.kind === kind)?.value
+      setApp(info)
+      setAppImages(
+        Object.fromEntries(
+          Object.entries(request?.images ?? {}).map(([k, v]) => [k, { url: `frames://input/${encodeURIComponent(v.name)}`, bytes: null, name: v.name }]),
+        ),
+      )
+      setAppFormat(request?.format ?? String(value('format') ?? '1:1'))
+      setAppSeconds(request?.seconds ?? Number(value('duration') ?? 3))
+      setPrompt(request?.text ?? (prompt.trim() ? prompt : String(value('text') ?? '')))
+      setNegative(request?.negative ?? String(value('negative') ?? ''))
+      setStyle('')
+      setError('')
+      go(info.app)
+    } catch (err) {
+      setError(message(err))
+    }
+  }
+  const closeApp = () => {
+    for (const img of Object.values(appImages)) if (img.bytes) URL.revokeObjectURL(img.url)
+    setApp(null)
+    setAppImages({})
+  }
+  async function pickAppImage(id: string, file: File | undefined) {
+    if (!file) return
+    const old = appImages[id]
+    if (old?.bytes) URL.revokeObjectURL(old.url)
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    setAppImages(list => ({ ...list, [id]: { url: URL.createObjectURL(file), bytes, name: file.name } }))
+  }
+
   async function openTemplate(name: string, title: string) {
     try {
       setIncoming({ key: Date.now(), name: title, json: await window.api.templateJson(name) })
@@ -503,13 +588,7 @@ export function App() {
   }
 
   // Cabe na placa? Download inteiro (modelo, texto e VAE) contra a memória da placa e do PC, os dois lidos do motor e do sistema.
-  const fitOf = (bytes: number) => {
-    if (!boot?.vramGb) return null
-    const need = bytes / 2 ** 30
-    if (need <= boot.vramGb) return { text: `Cabe na placa de ${boot.vramGb} GB`, level: 'ok' }
-    if (need <= boot.vramGb + boot.ramGb / 2) return { text: `Fica lento: maior que a placa de ${boot.vramGb} GB, parte roda na memória do PC`, level: 'slow' }
-    return { text: `Não cabe: pede ${gbs(bytes)}, a placa tem ${boot.vramGb} GB e o PC ${boot.ramGb} GB`, level: 'no' }
-  }
+  const fitOf = (bytes: number) => (boot ? fitOf_(bytes, boot.vramGb, boot.ramGb) : null)
 
   const open = (entry: Entry) => {
     setCurrent(entry)
@@ -581,6 +660,7 @@ export function App() {
             icons.home,
             () => {
               transition(() => setCurrent(null))
+              closeApp()
               go('image')
             },
             homeActive,
@@ -651,8 +731,8 @@ export function App() {
             onNeedExtension={needExtension}
           />
         ) : view === 'templates' ? (
-          <Templates onOpen={openTemplate} />
-        ) : isVideo && !videoStatus?.ready ? (
+          <Templates boot={boot} onUse={openApp} onNodes={openTemplate} />
+        ) : isVideo && !appActive && !videoStatus?.ready ? (
           <div className="notice art">
             <Galaxy />
             {!videoStatus ? (
@@ -732,56 +812,22 @@ export function App() {
             )}
           </section>
         ) : view === 'models' ? (
-          <section className="page">
-            <header>
-              <h1>Modelos</h1>
-              <span>{count(boot.models.length + boot.loras.length, 'instalado', 'instalados')}</span>
-            </header>
-            <h2>Modelos de imagem</h2>
-            {boot.models.length ? (
-              <ul className="rows">
-                {boot.models.map(m => (
-                  <li key={m}>
-                    <img src={thumbFor(m)} alt="" />
-                    <span>{modelName(m)}</span>
-                    {m === model ? (
-                      <small className="in-use">
-                        <Icon size={14}>{icons.check}</Icon>
-                        Em uso
-                      </small>
-                    ) : (
-                      <button className="btn small" onClick={() => setModel(m)}>Usar</button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted">Nenhum modelo instalado.</p>
-            )}
-            <button className="btn" onClick={() => window.api.openModelsFolder('checkpoints')}>
-              <Icon>{icons.folder}</Icon>
-              Abrir pasta de modelos
-            </button>
-            <h2>LoRAs</h2>
-            {boot.loras.length ? (
-              <ul className="rows">
-                {boot.loras.map(l => (
-                  <li key={l}>
-                    <Icon>{icons.models}</Icon>
-                    <span>{modelName(l)}</span>
-                    <small>Instalado</small>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted">Nenhum LoRA instalado. LoRAs são ajustes pequenos que dão um estilo ou personagem ao modelo.</p>
-            )}
-            <button className="btn" onClick={() => window.api.openModelsFolder('loras')}>
-              <Icon>{icons.folder}</Icon>
-              Abrir pasta de LoRAs
-            </button>
-            <p className="muted">Depois de colocar um arquivo .safetensors numa das pastas, abra o Frames de novo.</p>
-          </section>
+          <Models
+            boot={boot}
+            imageModels={imageModels}
+            videoStatus={videoStatus}
+            current={model}
+            onBoot={setBoot}
+            onRemoved={f => {
+              // Era o modelo em uso: a aba Imagem passa para o próximo disponível.
+              if (model === f.name || model === f.use) setModel('')
+            }}
+            onUse={use => {
+              setModel(use)
+              closeApp()
+              go('image')
+            }}
+          />
         ) : (
           <>
             <section className="stage" aria-live="polite">
@@ -875,9 +921,11 @@ export function App() {
               />
               <div className="composer-row">
                 <span className="hint">
-                  {chosenStyle
+                  {appActive && !appHas('text')
+                    ? 'Este fluxo não usa texto: escolha a imagem no painel e gere'
+                    : chosenStyle
                     ? `Estilo ${chosenStyle.key} acrescenta: ${chosenStyle.add}`
-                    : !isVideo && tplName
+                    : appActive || (!isVideo && tplName)
                       ? 'Ctrl + Enter gera'
                       : 'Escreva em inglês: este modelo não entende português · Ctrl + Enter'}
                 </span>
@@ -935,7 +983,118 @@ export function App() {
       </main>
 
       <aside className="panel" aria-label="Ajustes" hidden={!showPanel}>
-        {isVideo ? (
+        {appActive ? (
+          <>
+            <div className="app-head">
+              {app!.thumb && <img src={app!.thumb} alt="" />}
+              <div>
+                <b>{app!.title}</b>
+                <small>{app!.summary}</small>
+              </div>
+            </div>
+            <div className="app-links">
+              <button className="link" onClick={() => openTemplate(app!.name, app!.title)}>
+                Ver nós
+              </button>
+              <button className="link" onClick={closeApp}>
+                Fechar fluxo
+              </button>
+            </div>
+
+            {app!.missing.length > 0 && (
+              <div className="app-missing" role="status">
+                <p>
+                  Faltam {app!.missing.length} {app!.missing.length === 1 ? 'arquivo' : 'arquivos'} deste fluxo · {gbs(app!.size)} no total
+                </p>
+                {fitOf(app!.size) && <small data-level={fitOf(app!.size)!.level}>{fitOf(app!.size)!.text}.</small>}
+                {app!.name in modelDl ? (
+                  <div className="dl" role="progressbar" aria-label={`Baixando ${app!.title}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={modelDl[app!.name].pct}>
+                    <span>
+                      Arquivo {modelDl[app!.name].index} de {modelDl[app!.name].count} · {modelDl[app!.name].pct}%
+                    </span>
+                    <i style={{ width: `${modelDl[app!.name].pct}%` }} />
+                    <button className="btn small" onClick={() => window.api.cancelDownload(app!.name)}>
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <button className="btn small primary" onClick={() => window.api.download(app!.name).catch(err => setError(message(err)))}>
+                    <Icon size={15}>{icons.download}</Icon>
+                    Baixar tudo
+                  </button>
+                )}
+              </div>
+            )}
+
+            {app!.controls
+              .filter(c => c.kind === 'image')
+              .map(c => (
+                <div className="field" key={c.id}>
+                  <span>{c.label}</span>
+                  {appImages[c.id] ? (
+                    <div className="start-img">
+                      <img src={appImages[c.id].url} alt={c.label} />
+                      <label className="btn small file">
+                        Trocar
+                        <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy} onChange={e => pickAppImage(c.id, e.target.files?.[0])} />
+                      </label>
+                    </div>
+                  ) : (
+                    <label className="btn small file">
+                      <Icon size={15}>{icons.image}</Icon>
+                      Escolher imagem
+                      <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy} onChange={e => pickAppImage(c.id, e.target.files?.[0])} />
+                    </label>
+                  )}
+                </div>
+              ))}
+
+            {appHas('format') && (
+              <fieldset className="field">
+                <legend>Formato</legend>
+                <div className="formats">
+                  {FORMATS.map(f => (
+                    <button key={f.key} aria-pressed={appFormat === f.key} onClick={() => setAppFormat(f.key)} disabled={busy} title={f.label}>
+                      <i style={{ width: f.w, height: f.h }} />
+                      {f.key}
+                    </button>
+                  ))}
+                </div>
+                <small>Mantém a quantidade de pixels do fluxo; muda só a proporção.</small>
+              </fieldset>
+            )}
+
+            {appHas('duration') && (
+              <label className="field">
+                <span>
+                  Duração <output>{appSeconds}s</output>
+                </span>
+                <input type="range" min={1} max={10} value={appSeconds} onChange={e => setAppSeconds(Number(e.target.value))} disabled={busy} style={fill(appSeconds, 1, 10)} />
+                <small>Mais segundos levam bem mais tempo para gerar.</small>
+              </label>
+            )}
+
+            {appHas('negative') && (
+              <label className="field">
+                <span>Evitar</span>
+                <textarea value={negative} onChange={e => setNegative(e.target.value)} rows={3} maxLength={5000} disabled={busy} />
+              </label>
+            )}
+
+            {appHas('seed') && (
+              <div className="field">
+                <span>Seed</span>
+                <div className="with-action">
+                  <input type="text" inputMode="numeric" value={seed} onChange={e => setSeed(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="Aleatória" disabled={busy} aria-label="Seed" />
+                  <button className="btn icon" onClick={() => setSeed(String(Math.floor(Math.random() * 2 ** 32)))} disabled={busy} title="Sortear seed" aria-label="Sortear seed">
+                    <Icon>{icons.dice}</Icon>
+                  </button>
+                </div>
+                <small>O mesmo número repete o mesmo resultado.</small>
+              </div>
+            )}
+          </>
+        ) : isVideo ? (
           <>
             <div className="field">
               <span>Modelo</span>

@@ -172,3 +172,18 @@ test('subgrafo que mostra só parte das entradas: casa pelo nome, não pela posi
   const pairs = edges.map(e => `${e.source}>${e.target}`).sort()
   assert.deepEqual(pairs, ['1>2:5', '1>2:6', '2:6>3'])
 })
+
+test('sem o nome do motor: título de grupo e prefixo de arquivo viram Frames; nome de arquivo de modelo não muda', () => {
+  const wf = {
+    nodes: [
+      { id: 1, type: 'SaveImage', inputs: [{ name: 'images', type: 'IMAGE' }], widgets_values: ['video/ComfyUI'] },
+      { id: 2, type: 'CheckpointLoaderSimple', inputs: [], outputs: [], widgets_values: ['ComfyUI_modelo.safetensors'] },
+    ],
+    links: [],
+    groups: [{ id: 1, title: 'ComfyUI Step 1', bounding: [0, 0, 100, 100], color: '#3f789e' }],
+  }
+  const got = importFlow(wf, catalog)
+  assert.equal(got.nodes.find(n => n.type === 'SaveImage').values.filename_prefix, 'video/Frames')
+  assert.equal(got.nodes.find(n => n.type === 'CheckpointLoaderSimple').values.ckpt_name, 'ComfyUI_modelo.safetensors')
+  assert.equal(got.groups[0].title, 'Frames Step 1')
+})

@@ -20,13 +20,13 @@ export const IMAGE_TEMPLATES = [
   'image_qwen_image',
 ]
 
-const isLink = (/** @type {unknown} */ v) => Array.isArray(v) && v.length === 2 && typeof v[0] === 'string'
+export const isLink = (/** @type {unknown} */ v) => Array.isArray(v) && v.length === 2 && typeof v[0] === 'string'
 
 /**
  * Nó de texto que alimenta uma entrada de condicionamento, subindo pelas ligações de CONDITIONING.
  * @param {Prompt} prompt @param {Catalog} catalog @param {unknown} start
  */
-function textNode(prompt, catalog, start) {
+export function textNode(prompt, catalog, start) {
   const queue = isLink(start) ? [/** @type {[string, number]} */ (start)[0]] : []
   const seen = new Set()
   while (queue.length) {
@@ -34,7 +34,8 @@ function textNode(prompt, catalog, start) {
     if (seen.has(id) || !prompt[id]) continue
     seen.add(id)
     const node = prompt[id]
-    if ('text' in node.inputs || typeof node.inputs.t5xxl === 'string') return node
+    // Nó de texto: "text" (CLIPTextEncode), "prompt" (codificadores de edição, como o do Qwen) ou os dois campos do Flux 1.
+    if ('text' in node.inputs || 'prompt' in node.inputs || typeof node.inputs.t5xxl === 'string') return node
     for (const v of Object.values(node.inputs)) {
       if (!isLink(v)) continue
       const [from, slot] = /** @type {[string, number]} */ (v)
@@ -46,7 +47,7 @@ function textNode(prompt, catalog, start) {
 }
 
 /** O amostrador do fluxo e as entradas de condicionamento positivo e negativo dele. @param {Prompt} prompt */
-function samplerOf(prompt) {
+export function samplerOf(prompt) {
   const samplers = Object.values(prompt).filter(n => n.class_type === 'KSampler' || n.class_type === 'SamplerCustomAdvanced')
   if (samplers.length !== 1) return null
   const s = samplers[0]
@@ -64,7 +65,7 @@ function samplerOf(prompt) {
  * @param {Prompt} prompt @param {Record<string, unknown>} inputs @param {string} key @param {unknown} value @param {boolean} [cut]
  * @returns {boolean}
  */
-function put(prompt, inputs, key, value, cut = false) {
+export function put(prompt, inputs, key, value, cut = false) {
   const v = inputs[key]
   if (!isLink(v)) return (inputs[key] = value), true
   const src = prompt[/** @type {[string, number]} */ (v)[0]]
@@ -76,7 +77,11 @@ function put(prompt, inputs, key, value, cut = false) {
 
 /** Texto de um nó de texto (CLIPTextEncode, ou o do Flux 1, que tem dois campos). @param {Prompt} prompt @param {any} node @param {string} text */
 const putText = (prompt, node, text) =>
-  'text' in node.inputs ? put(prompt, node.inputs, 'text', text) : put(prompt, node.inputs, 'clip_l', text) && put(prompt, node.inputs, 't5xxl', text)
+  'text' in node.inputs
+    ? put(prompt, node.inputs, 'text', text)
+    : 'prompt' in node.inputs
+      ? put(prompt, node.inputs, 'prompt', text)
+      : put(prompt, node.inputs, 'clip_l', text) && put(prompt, node.inputs, 't5xxl', text)
 
 /**
  * Troca valores fixos (não ligados) de um campo em todos os nós.
