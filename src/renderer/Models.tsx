@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
-import { fitOf, gbs, size } from './fit'
+import { fitOf, gbs, modelName, size } from './fit'
 import type { BootInfo, DownloadEvent, ImageModel, ModelFileInfo, VideoStatus } from './frames'
 
 // O Electron prefixa os erros do processo principal; o usuário só precisa da mensagem.
 const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-const shortName = (file: string) => file.split(/[\\/]/).pop()!.replace(/\.(safetensors|ckpt|gguf|pth?|bin)$/i, '')
+const fileName = (file: string) => file.split(/[\\/]/).pop()!
+// Até 3 nomes; o resto vira "e mais N".
+const names = (list: string[]) => (list.length > 3 ? `${list.slice(0, 3).join(', ')} e mais ${list.length - 3}` : list.join(', '))
 
 // Grupos por papel, na língua do Frames.
 const GROUPS: { title: string; folders: string[]; hint?: string; fit?: boolean }[] = [
@@ -101,11 +103,14 @@ export function Models({ boot, imageModels, videoStatus, current, onUse, onBoot,
                   const key = `${f.folder}/${f.name}`
                   const fit = g.fit ? fitOf(f.bytes, boot.vramGb, boot.ramGb) : null
                   const inUse = f.use && (f.use === 'ckpt' ? current === f.name : current === f.use)
+                  const title = f.title ?? modelName(f.name)
                   return (
                     <li key={key} className="model-row">
                       <div className="model-info">
-                        <span title={f.name}>{shortName(f.name)}</span>
+                        <span>{title}</span>
                         <small>
+                          <span className="model-file">{fileName(f.name)}</span>
+                          {' · '}
                           {f.bytes ? size(f.bytes) : 'tamanho desconhecido'}
                           {fit && (
                             <>
@@ -117,6 +122,7 @@ export function Models({ boot, imageModels, videoStatus, current, onUse, onBoot,
                           )}
                           {!f.own && ' · de outra instalação'}
                         </small>
+                        {f.usedBy.length > 0 && <small title={f.usedBy.join('\n')}>Usado por: {names(f.usedBy)}</small>}
                       </div>
                       {inUse ? (
                         <small className="in-use">Em uso</small>
@@ -131,9 +137,11 @@ export function Models({ boot, imageModels, videoStatus, current, onUse, onBoot,
                         </button>
                       )}
                       {confirm === key && (
-                        <div className="ext-confirm" role="alertdialog" aria-label={`Remover ${shortName(f.name)}`}>
+                        <div className="ext-confirm" role="alertdialog" aria-label={`Remover ${title}`}>
                           <p>
-                            Apagar {shortName(f.name)} ({size(f.bytes)}) do disco? Não dá para desfazer: para usar de novo, é preciso baixar outra vez.
+                            Apagar {title} ({size(f.bytes)}) do disco?{' '}
+                            {f.breaks.length > 0 && <b>Param de funcionar: {names(f.breaks)}. </b>}
+                            Não dá para desfazer: para usar de novo, é preciso baixar outra vez.
                           </p>
                           <div>
                             <button className="btn small" onClick={() => setConfirm(null)}>

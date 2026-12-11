@@ -53,6 +53,34 @@
   display: none !important;
 }
 
+/* Só para leitor de tela. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Pular para o campo de texto: invisível até receber o foco do Tab. */
+.skip {
+  position: fixed;
+  z-index: 100;
+  top: 10px;
+  left: 10px;
+  padding: 10px 16px;
+  border-radius: var(--r-m);
+  background: var(--sheen), var(--raised);
+  box-shadow: var(--raised-shadow);
+  color: var(--text);
+  font-weight: 600;
+  -webkit-app-region: no-drag;
+  translate: 0 -200%;
+}
+.skip:focus-visible {
+  translate: 0;
+}
+
 html,
 body,
 #root {
@@ -203,7 +231,7 @@ h2 {
   display: grid;
   gap: 2px;
 }
-.side-list h2 {
+.side-list-title {
   padding: 0 12px 6px;
   font-size: 12px;
   font-weight: 600;
@@ -423,12 +451,12 @@ h2 {
   inset: 0;
   background: linear-gradient(90deg, rgb(0 0 0 / 0.85) 0%, transparent 60%), linear-gradient(0deg, rgb(0 0 0 / 0.7) 0%, transparent 50%);
 }
-.hero h1,
+.hero h2,
 .hero p {
   position: relative;
   z-index: 1;
 }
-.hero h1 {
+.hero h2 {
   max-width: 14ch;
   font-size: 52px;
   font-weight: 650;
@@ -441,7 +469,7 @@ h2 {
   font-size: 15px;
 }
 /* Fluxo pronto recém-aberto no modo simples: a capa dele no palco. */
-.hero.cover h1 {
+.hero.cover h2 {
   max-width: 22ch;
   font-size: 36px;
   letter-spacing: -0.035em;
@@ -1235,7 +1263,6 @@ h2 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-transform: capitalize;
 }
 .model-card small {
   font-size: 12px;
@@ -1340,7 +1367,7 @@ input[type='range']::-webkit-slider-thumb {
   .app {
     grid-template-columns: var(--side) minmax(0, 1fr) 280px;
   }
-  .hero h1 {
+  .hero h2 {
     font-size: 42px;
   }
 }
@@ -1836,9 +1863,22 @@ input[type='range']::-webkit-slider-thumb {
   min-width: 0;
 }
 .model-info small {
+  /* Texto corrido (a regra geral de .rows small é flex e espalharia nome do arquivo e tamanho). */
+  display: block;
   color: var(--text-3);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.model-info small span {
+  flex: none;
+  font-weight: 400;
+  white-space: normal;
+}
+.model-info > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .model-row .ext-confirm {
   flex-basis: 100%;

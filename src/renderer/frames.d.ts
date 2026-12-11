@@ -66,6 +66,12 @@ export interface ModelFileInfo {
   own: boolean
   /** "ckpt" (checkpoint), "tpl:<fluxo>" (modelo atual da aba Imagem) ou null. */
   use: string | null
+  /** Nome amigável (o mesmo da aba Imagem), ou null: a interface usa o nome do arquivo. */
+  title: string | null
+  /** Fluxos prontos que usam este arquivo. */
+  usedBy: string[]
+  /** Desses, os que já estão baixados e param de funcionar sem ele. */
+  breaks: string[]
 }
 
 /** Um fluxo pronto aberto no modo simples (Modo App). */

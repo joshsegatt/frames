@@ -11,7 +11,7 @@ import { Galaxy } from './Galaxy'
 import { Templates } from './Templates'
 import { Extensions } from './Extensions'
 import { Models } from './Models'
-import { fitOf as fitOf_ } from './fit'
+import { fitOf as fitOf_, modelName } from './fit'
 import { VIDEO_SIZES } from '../engine/video.mjs'
 import type { AppInfo, AppRequest, BootInfo, Entry, GenerateParams, ImageModel, MemorySetting, SavedParams, Status, VideoParams, VideoStatus } from './frames'
 
@@ -66,7 +66,26 @@ function useNarrow() {
 
 // Nome do modelo para gente: arquivo vira nome legível; fluxo pronto já vem com o título.
 const modelLabel = (m: string) => (/\.(safetensors|ckpt|gguf)$/i.test(m) ? modelName(m) : m)
-const modelName = (file: string) => file.replace(/\.(safetensors|ckpt)$/i, '').replace(/[_-]+/g, ' ')
+// Nome de uma miniatura para o leitor de tela: começo do texto e quando foi gerada (várias têm o mesmo texto).
+const thumbName = (e: Entry) => {
+  const d = new Date(e.at)
+  const what = e.prompt.slice(0, 60) || (e.kind === 'video' ? 'Vídeo' : 'Imagem')
+  if (!e.at || Number.isNaN(d.getTime())) return what // entrada antiga sem data
+  const today = d.toDateString() === new Date().toDateString()
+  const time = { hour: '2-digit', minute: '2-digit', second: '2-digit' } as const
+  const when = d.toLocaleString('pt-BR', today ? time : { day: '2-digit', month: '2-digit', ...time })
+  return `${what}, ${today ? 'hoje às ' : ''}${when}`
+}
+// Nomes de uma lista de miniaturas, sem repetidos (imagens do mesmo lote saem no mesmo segundo): a segunda ganha "2", e assim por diante.
+const thumbNames = (list: Entry[]) => {
+  const seen = new Map<string, number>()
+  return list.map(e => {
+    const name = thumbName(e)
+    const n = (seen.get(name) ?? 0) + 1
+    seen.set(name, n)
+    return n > 1 ? `${name}, ${n}` : name
+  })
+}
 // Mensagem do motor quando o usuário cancela (client.mjs).
 const CANCELED = 'Geração cancelada.'
 const src = (e: Entry) => `frames://output/${encodeURIComponent(e.file)}`
@@ -234,6 +253,8 @@ export function App() {
   const [shown, setShown] = useState<{ image: Entry | null; video: Entry | null }>({ image: null, video: null })
   const show = (e: Entry) => setShown(s => ({ ...s, [e.kind === 'video' ? 'video' : 'image']: e }))
   const [copied, setCopied] = useState(false)
+  // Aviso de fim para o leitor de tela (a linha de status só fala no começo, a cada 25% e no fim).
+  const [announce, setAnnounce] = useState('')
   // Excluir pede confirmação no próprio rodapé do resultado.
   const [confirmTrash, setConfirmTrash] = useState(false)
   // Fluxo pronto escolhido na galeria, entregue ao editor ao abrir a aba Fluxo.
@@ -262,6 +283,12 @@ export function App() {
   const [appImages, setAppImages] = useState<Record<string, { url: string; bytes: Uint8Array | null; name: string }>>({})
   const [appFormat, setAppFormat] = useState('1:1')
   const [appSeconds, setAppSeconds] = useState(3)
+  // "Pronto" já foi dito: sai da linha de status para não ser repetido ao voltar à tela.
+  useEffect(() => {
+    if (!announce) return
+    const t = setTimeout(() => setAnnounce(''), 5000)
+    return () => clearTimeout(t)
+  }, [announce])
   // "Cancelado." é só um aviso: some sozinho para não ficar sobre o resultado.
   useEffect(() => {
     if (error !== CANCELED) return
@@ -276,6 +303,8 @@ export function App() {
   // Trocou o resultado na tela: a confirmação de excluir era do anterior.
   useEffect(() => setConfirmTrash(false), [current?.file])
   const narrow = useNarrow()
+  // Aba Vídeo sem o modelo e sem vídeo escolhido: o aviso de baixar toma a tela (não há campo de texto).
+  const videoGate = isVideo && !appActive && !videoStatus?.ready && !shown.video
   const showPanel = view === 'image' || (isVideo && (appActive || !!videoStatus?.ready))
   // Janela estreita: o painel entra na área principal, embaixo do campo de texto, e a lateral fica só com ícones.
   const panelBeside = showPanel && !narrow
@@ -398,6 +427,7 @@ export function App() {
     setError('')
     setProgress(null)
     setPreview('')
+    setAnnounce('')
     const styled = chosenStyle ? `${prompt.trim()}, ${chosenStyle.add}` : prompt
     const ui = saved?.ui ?? { prompt, style }
     try {
@@ -420,6 +450,7 @@ export function App() {
         const entries = await window.api.runApp(request.template, { ...request, images, params: { kind: 'app', request, ui } })
         setHistory(list => [...entries, ...list.filter(e => !entries.some(n => n.file === e.file))])
         transition(() => show(entries[0]))
+        setAnnounce(entries[0]?.kind === 'video' ? 'Pronto: vídeo gerado.' : 'Pronto: imagem gerada.')
         return
       }
       if (saved ? saved.kind === 'video' : isVideo) {
@@ -435,6 +466,7 @@ export function App() {
         })
         setHistory(list => [entry, ...list.filter(e => e.file !== entry.file)])
         transition(() => show(entry))
+        setAnnounce('Pronto: vídeo gerado.')
         return
       }
       const request: Omit<GenerateParams, 'params' | 'image' | 'imageName'> =
@@ -465,6 +497,7 @@ export function App() {
       })
       setHistory(list => [...entries, ...list.filter(e => !entries.some(n => n.file === e.file))])
       transition(() => show(entries[0]))
+        setAnnounce(entries[0]?.kind === 'video' ? 'Pronto: vídeo gerado.' : 'Pronto: imagem gerada.')
     } catch (err) {
       setError(message(err))
     } finally {
@@ -657,6 +690,8 @@ export function App() {
   }
 
   const favorites = history.filter(e => e.fav)
+  const favNames = thumbNames(favorites.slice(0, 4))
+  const recentNames = thumbNames(history.slice(0, 8))
   const thumbFor = (m: string) => {
     if (m.startsWith(TPL)) return `frames://template/${encodeURIComponent(`${m.slice(TPL.length)}-1.webp`)}`
     const made = history.find(e => e.model === m)
@@ -1116,6 +1151,12 @@ export function App() {
 
   return (
     <div className="app" data-view={view} data-panel={panelBeside || undefined}>
+      {(view === 'image' || view === 'video') && boot && !videoGate && (
+        // Primeira parada do Tab: vai direto ao campo de texto sem passar pela lateral.
+        <button className="skip" onClick={() => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()}>
+          Pular para o campo de texto
+        </button>
+      )}
       <aside className="side">
         <div className="brand">
           {/* Marca oficial (brand/frames-mark.svg). */}
@@ -1155,9 +1196,12 @@ export function App() {
 
         {favorites.length > 0 && (
           <section className="side-list" aria-label="Favoritos recentes">
-            <h2>Favoritos</h2>
-            {favorites.slice(0, 4).map(e => (
-              <button key={e.file} onClick={() => open(e)} title={e.prompt}>
+            {/* Rótulo, não título: o título da tela vem primeiro para quem navega pelos títulos. */}
+            <p className="side-list-title" aria-hidden="true">
+              Favoritos
+            </p>
+            {favorites.slice(0, 4).map((e, i) => (
+              <button key={e.file} onClick={() => open(e)} title={e.prompt} aria-label={favNames[i]}>
                 <Thumb e={e} />
                 <span>{e.prompt}</span>
               </button>
@@ -1212,7 +1256,7 @@ export function App() {
           />
         ) : view === 'templates' ? (
           <Templates boot={boot} onUse={openApp} onNodes={openTemplate} onExtension={needExtension} />
-        ) : isVideo && !appActive && !videoStatus?.ready && !shown.video ? (
+        ) : videoGate ? (
           <div className="notice art">
             <Galaxy />
             {!videoStatus ? (
@@ -1310,7 +1354,12 @@ export function App() {
           />
         ) : (
           <>
-            <section className="stage" aria-live="polite">
+            <h1 className="sr-only">{isVideo ? 'Vídeo' : 'Imagem'}</h1>
+            {/* O leitor de tela ouve só o começo, cada quarto do caminho e o fim (o palco muda a cada passo e a cada segundo). */}
+            <p className="sr-only" role="status">
+              {busy ? (progress ? `Gerando: ${Math.floor((progress.done / progress.total) * 4) * 25}%` : 'Gerando') : announce}
+            </p>
+            <section className="stage">
               {busy ? (
                 <div className="running">
                   {!preview && <Galaxy />}
@@ -1412,13 +1461,13 @@ export function App() {
               ) : appActive ? (
                 <div className="hero cover">
                   {app!.thumb && <img src={app!.thumb} alt="" />}
-                  <h1>{app!.title}</h1>
+                  <h2>{app!.title}</h2>
                   {app!.summary && <p>{app!.summary}</p>}
                 </div>
               ) : (
                 <div className="hero">
                   <img src={heroArt} alt="" />
-                  <h1>{isVideo ? 'Crie vídeos com IA, no seu computador.' : 'Crie imagens com IA, no seu computador.'}</h1>
+                  <h2>{isVideo ? 'Crie vídeos com IA, no seu computador.' : 'Crie imagens com IA, no seu computador.'}</h2>
                   <p>{isVideo ? 'Descreva a cena e o movimento. Uma imagem inicial no painel vira o primeiro quadro.' : 'Simples para começar. Para montar seu próprio fluxo de nós, use a aba Fluxo.'}</p>
                 </div>
               )}
@@ -1491,9 +1540,9 @@ export function App() {
                   <button className="link" onClick={() => go('history')}>Ver tudo</button>
                 </header>
                 <ul className="grid">
-                  {history.slice(0, 8).map(e => (
+                  {history.slice(0, 8).map((e, i) => (
                     <li key={e.file}>
-                      <button aria-pressed={current?.file === e.file} onClick={() => transition(() => open(e))} disabled={busy} title={e.prompt}>
+                      <button aria-pressed={current?.file === e.file} onClick={() => transition(() => open(e))} disabled={busy} title={e.prompt} aria-label={recentNames[i]}>
                         <Thumb e={e} />
                       </button>
                     </li>
