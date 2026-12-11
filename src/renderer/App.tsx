@@ -10,7 +10,7 @@ import { FlowEditor } from './flow/FlowEditor'
 import { Galaxy } from './Galaxy'
 import { Templates } from './Templates'
 import { VIDEO_SIZES } from '../engine/video.mjs'
-import type { BootInfo, Entry, Status, VideoStatus } from './frames'
+import type { BootInfo, Entry, GenerateParams, SavedParams, Status, VideoParams, VideoStatus } from './frames'
 
 type View = 'image' | 'video' | 'flow' | 'history' | 'favorites' | 'models' | 'templates'
 
@@ -196,7 +196,8 @@ export function App() {
   const [vQuality, setVQuality] = useState<'draft' | 'full'>('draft')
   const [vSeconds, setVSeconds] = useState(3)
   const [vSteps, setVSteps] = useState(20)
-  const [startImage, setStartImage] = useState<{ url: string; bytes: Uint8Array; name: string } | null>(null)
+  // Imagem inicial: escolhida agora (bytes) ou reaproveitada de uma geração anterior (só o nome, já na pasta do motor).
+  const [startImage, setStartImage] = useState<{ url: string; bytes: Uint8Array | null; name: string } | null>(null)
   const isVideo = view === 'video'
   const showPanel = view === 'image' || (isVideo && !!videoStatus?.ready)
 
@@ -207,6 +208,8 @@ export function App() {
       .then(info => {
         setBoot(info)
         setModel(m => m || info.models[0] || '')
+        // Placa pequena começa no Rascunho: menos pixels, cabe e termina.
+        if (info.vramGb > 0 && info.vramGb <= 8) setQuality('draft')
       })
       .catch(err => setBootError(message(err)))
   }
@@ -254,41 +257,52 @@ export function App() {
   const fmt = FORMATS.find(f => f.key === format)!
   const [outW, outH] = quality === 'draft' ? fmt.size.map(n => snap(n * 0.75)) : fmt.size
 
-  async function generate() {
-    if (!canGenerate) return
+  /**
+   * Gera com o que está na tela, ou (variação) com as configurações guardadas de um resultado e seed nova.
+   * @param from resultado de origem da variação
+   */
+  async function generate(from?: Entry) {
+    const saved = from?.params
+    if (from ? busy || !boot || !saved : !canGenerate) return
     setBusy(true)
     setError('')
     setProgress(null)
     setPreview('')
+    const styled = chosenStyle ? `${prompt.trim()}, ${chosenStyle.add}` : prompt
+    const ui = saved?.ui ?? { prompt, style }
     try {
-      if (isVideo) {
+      if (saved ? saved.kind === 'video' : isVideo) {
+        const request: Omit<VideoParams, 'image' | 'imageName' | 'params'> =
+          saved?.kind === 'video'
+            ? { ...saved.request, seed: null }
+            : { prompt: styled, negative, format: vFormat, quality: vQuality, seconds: vSeconds, steps: vSteps, seed: seed === '' ? null : Number(seed) }
         const entry = await window.api.generateVideo({
-          prompt: chosenStyle ? `${prompt.trim()}, ${chosenStyle.add}` : prompt,
-          negative,
-          format: vFormat,
-          quality: vQuality,
-          seconds: vSeconds,
-          steps: vSteps,
-          seed: seed === '' ? null : Number(seed),
-          image: startImage?.bytes ?? null,
+          ...request,
+          image: from ? null : (startImage?.bytes ?? null),
+          imageName: from ? (from.startImage ?? null) : startImage && !startImage.bytes ? startImage.name : null,
+          params: { kind: 'video', request, ui },
         })
         setHistory(list => [entry, ...list.filter(e => e.file !== entry.file)])
         transition(() => setCurrent(entry))
         return
       }
-      const entries = await window.api.generate({
-        model,
-        prompt: chosenStyle ? `${prompt.trim()}, ${chosenStyle.add}` : prompt,
-        negative,
-        format,
-        quality,
-        steps,
-        batch,
-        cfg,
-        sampler,
-        seed: seed === '' ? null : Number(seed),
-        lora: lora ? { name: lora, strength: loraStrength } : null,
-      })
+      const request: Omit<GenerateParams, 'params'> =
+        saved?.kind === 'image'
+          ? { ...saved.request, seed: null }
+          : {
+              model,
+              prompt: styled,
+              negative,
+              format,
+              quality,
+              steps,
+              batch,
+              cfg,
+              sampler,
+              seed: seed === '' ? null : Number(seed),
+              lora: lora ? { name: lora, strength: loraStrength } : null,
+            }
+      const entries = await window.api.generate({ ...request, params: { kind: 'image', request, ui } })
       setHistory(list => [...entries, ...list.filter(e => !entries.some(n => n.file === e.file))])
       transition(() => setCurrent(entries[0]))
     } catch (err) {
@@ -296,6 +310,52 @@ export function App() {
     } finally {
       setBusy(false)
       window.api.status().then(setStatus).catch(() => {}) // fila e VRAM logo após terminar
+    }
+  }
+
+  // Devolve à tela todas as configurações de um resultado (inclusive a seed que saiu).
+  function useSettings(entry: Entry) {
+    const p: SavedParams | undefined = entry.params
+    setSeed(String(entry.seed))
+    if (!p) {
+      setPrompt(entry.prompt)
+      return
+    }
+    setPrompt(p.ui.prompt)
+    setStyle(p.ui.style)
+    setNegative(p.request.negative)
+    if (p.kind === 'image') {
+      const r = p.request
+      setModel(r.model)
+      setFormat(r.format)
+      setQuality(r.quality)
+      setSteps(r.steps)
+      setBatch(r.batch)
+      setCfg(r.cfg)
+      setSampler(r.sampler)
+      setLora(r.lora?.name ?? '')
+      if (r.lora) setLoraStrength(r.lora.strength)
+      if (view !== 'image') go('image')
+    } else {
+      const r = p.request
+      setVFormat(r.format)
+      setVQuality(r.quality)
+      setVSeconds(r.seconds)
+      setVSteps(r.steps)
+      setStartImage(entry.startImage ? { url: `frames://input/${encodeURIComponent(entry.startImage)}`, bytes: null, name: entry.startImage } : null)
+      if (view !== 'video') go('video')
+    }
+  }
+
+  // Leva o fluxo exato de um resultado para o editor de nós.
+  async function openInFlow(entry: Entry) {
+    try {
+      const graph = await window.api.entryGraph(entry.file)
+      if (!graph) return setError('Este resultado não tem o fluxo guardado.')
+      setIncoming({ key: Date.now(), name: entry.prompt.slice(0, 40) || 'Resultado', json: graph })
+      go('flow')
+    } catch (err) {
+      setError(message(err))
     }
   }
 
@@ -625,9 +685,17 @@ export function App() {
                       <Icon size={15}>{icons.star}</Icon>
                       {current.fav ? 'Favorita' : 'Favoritar'}
                     </button>
-                    <button className="btn small" onClick={() => setSeed(String(current.seed))}>
+                    <button className="btn small" onClick={() => useSettings(current)} title="Devolve à tela todas as configurações deste resultado">
                       <Icon size={15}>{icons.seed}</Icon>
-                      Usar seed
+                      Usar configurações
+                    </button>
+                    <button className="btn small" onClick={() => generate(current)} disabled={!current.params || busy} title={current.params ? 'Gera de novo com tudo igual e seed nova' : 'Resultado antigo: sem configurações guardadas'}>
+                      <Icon size={15}>{icons.dice}</Icon>
+                      Variação
+                    </button>
+                    <button className="btn small" onClick={() => openInFlow(current)} disabled={busy}>
+                      <Icon size={15}>{icons.flow}</Icon>
+                      Abrir no Fluxo
                     </button>
                     {current.kind !== 'video' && (
                       <button className="btn small" onClick={() => copy(current.file)}>
@@ -670,12 +738,12 @@ export function App() {
                   {chosenStyle ? `Estilo ${chosenStyle.key} acrescenta: ${chosenStyle.add}` : 'Escreva em inglês: este modelo não entende português · Ctrl + Enter'}
                 </span>
                 {busy ? (
-                  <button className="btn" onClick={() => window.api.cancel()}>
+                  <button className="btn" onClick={() => window.api.cancel('create')}>
                     <Icon>{icons.stop}</Icon>
                     Cancelar
                   </button>
                 ) : (
-                  <button className="btn primary" onClick={generate} disabled={!canGenerate}>
+                  <button className="btn primary" onClick={() => generate()} disabled={!canGenerate}>
                     <Icon>{icons.play}</Icon>
                     Gerar
                   </button>
@@ -757,6 +825,9 @@ export function App() {
                 <button aria-pressed={vQuality === 'full'} onClick={() => setVQuality('full')} disabled={busy}>Padrão</button>
               </div>
               <small>Padrão é 720p, o tamanho nativo do modelo, e demora bem mais.</small>
+              {vQuality === 'full' && !!boot && boot.vramGb > 0 && boot.vramGb < 12 && (
+                <small className="warn">Sua placa tem {boot.vramGb} GB: o 720p pode não caber. Prefira Rascunho ou menos segundos.</small>
+              )}
             </fieldset>
 
             <fieldset className="field">
@@ -852,6 +923,9 @@ export function App() {
                 <button aria-pressed={quality === 'full'} onClick={() => setQuality('full')} disabled={busy}>Padrão</button>
               </div>
               <small>Rascunho usa cerca de metade dos pixels: mais rápido e cabe em placas menores.</small>
+              {quality === 'full' && !!boot && boot.vramGb > 0 && boot.vramGb <= 6 && (
+                <small className="warn">Sua placa tem {boot.vramGb} GB: no Padrão pode ficar lento ou faltar memória. Prefira Rascunho.</small>
+              )}
             </fieldset>
 
             <label className="field">

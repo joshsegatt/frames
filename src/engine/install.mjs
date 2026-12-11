@@ -83,10 +83,64 @@ export const enginePaths = home => {
   }
 }
 
-/** @param {string} home */
+/**
+ * Versão do motor lida do código dele (comfyui_version.py), no formato da tag ("v0.48.0"); null se não houver código.
+ * @param {string} dir
+ */
+export function engineVersion(dir) {
+  const file = path.join(dir, 'comfyui_version.py')
+  if (!existsSync(file)) return null
+  const m = /__version__\s*=\s*["']([^"']+)["']/.exec(readFileSync(file, 'utf8'))
+  return m ? `v${m[1]}` : null
+}
+
+/** Pronto quando o marcador E o código do motor batem com a versão pedida. @param {string} home */
 export const isInstalled = home => {
-  const { marker } = enginePaths(home)
-  return existsSync(marker) && readFileSync(marker, 'utf8') === ENGINE_TAG
+  const { engine, marker } = enginePaths(home)
+  return existsSync(marker) && readFileSync(marker, 'utf8') === ENGINE_TAG && engineVersion(engine) === ENGINE_TAG
+}
+
+/**
+ * O que a instalação precisa fazer: nada, continuar a mesma versão, instalar do zero ou trocar de versão.
+ * @param {string} home @returns {'ready' | 'resume' | 'fresh' | 'upgrade'}
+ */
+export function installPlan(home) {
+  if (isInstalled(home)) return 'ready'
+  const { engine } = enginePaths(home)
+  const current = engineVersion(engine)
+  if (!current) return 'fresh'
+  return current === ENGINE_TAG ? 'resume' : 'upgrade'
+}
+
+/**
+ * Troca para a versão preparada em <engine>.next, guardando a atual em <engine>.old para voltar se precisar.
+ * @param {string} home
+ */
+export function activateStaged(home) {
+  const { engine } = enginePaths(home)
+  const next = `${engine}.next`
+  const old = `${engine}.old`
+  if (engineVersion(next) !== ENGINE_TAG) throw new Error('A versão nova do motor não ficou pronta; a atual foi mantida.')
+  rmSync(old, { recursive: true, force: true })
+  if (existsSync(engine)) renameSync(engine, old)
+  renameSync(next, engine)
+}
+
+/**
+ * Volta para a versão anterior (quando a nova não liga). Devolve true se havia para onde voltar.
+ * @param {string} home
+ */
+export function rollbackEngine(home) {
+  const { engine } = enginePaths(home)
+  const old = `${engine}.old`
+  if (!existsSync(path.join(old, 'main.py'))) return false
+  const failed = `${engine}.failed`
+  rmSync(failed, { recursive: true, force: true })
+  if (existsSync(engine)) renameSync(engine, failed)
+  renameSync(old, engine)
+  const version = engineVersion(engine)
+  if (version) writeFileSync(path.join(engine, '.frames-installed'), version)
+  return true
 }
 
 /**
@@ -171,24 +225,41 @@ export async function fetchEngine(home, engine, log, { preferDownload = false } 
  * @param {{ home?: string, log?: (line: string) => void }} [opts]
  */
 export async function install({ home = framesHome(), log = console.log } = {}) {
-  if (isInstalled(home)) return log(`Motor ${ENGINE_TAG} já instalado em ${home}`)
-  const { engine, python, marker } = enginePaths(home)
+  const plan = installPlan(home)
+  if (plan === 'ready') return log(`Motor ${ENGINE_TAG} já instalado em ${home}`)
+  const { engine } = enginePaths(home)
+  mkdirSync(home, { recursive: true })
+  // Troca de versão: a nova é preparada à parte; a atual segue funcionando até a nova estar completa.
+  const target = plan === 'upgrade' ? `${engine}.next` : engine
+  if (plan === 'upgrade') {
+    log(`Atualizando o motor de ${engineVersion(engine)} para ${ENGINE_TAG}`)
+    rmSync(target, { recursive: true, force: true })
+  }
+  if (!existsSync(path.join(target, 'main.py'))) {
+    if (existsSync(target)) throw new Error(`A pasta ${target} existe mas está incompleta. Apague-a e tente de novo.`)
+    await fetchEngine(home, target, log)
+  }
+  if (engineVersion(target) !== ENGINE_TAG) throw new Error(`O código baixado é da versão ${engineVersion(target)}, não ${ENGINE_TAG}.`)
+  await setup(home, target, log)
+  if (plan === 'upgrade') activateStaged(home)
+  log(`Motor ${ENGINE_TAG} instalado em ${home}`)
+}
+
+/**
+ * Python, PyTorch da placa e bibliotecas do motor dentro de <dir>, e o marcador da versão no fim.
+ * @param {string} home @param {string} dir @param {(line: string) => void} log
+ */
+async function setup(home, dir, log) {
+  const python = path.join(dir, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
   // Cache do uv no mesmo disco do motor: não enche o C: e permite hardlink.
   const env = { ...process.env, UV_CACHE_DIR: path.join(home, 'cache', 'uv') }
-  mkdirSync(home, { recursive: true })
-
-  if (!existsSync(path.join(engine, 'main.py'))) {
-    if (existsSync(engine)) throw new Error(`A pasta ${engine} existe mas está incompleta. Apague-a e tente de novo.`)
-    await fetchEngine(home, engine, log)
-  }
   const uv = await ensureUv(home, log)
-  await run(uv, ['venv', '--python', '3.13', '--allow-existing', path.join(engine, '.venv')], { log, env })
+  await run(uv, ['venv', '--python', '3.13', '--allow-existing', path.join(dir, '.venv')], { log, env })
   const gpus = gpuNames()
   log(`Placa de vídeo: ${gpus.join(', ') || 'não detectada'}`)
   await run(uv, ['pip', 'install', '--python', python, ...torchArgs(gpus)], { log, env })
-  await run(uv, ['pip', 'install', '--python', python, '-r', path.join(engine, 'requirements.txt')], { log, env })
-  writeFileSync(marker, ENGINE_TAG)
-  log(`Motor ${ENGINE_TAG} instalado em ${home}`)
+  await run(uv, ['pip', 'install', '--python', python, '-r', path.join(dir, 'requirements.txt')], { log, env })
+  writeFileSync(path.join(dir, '.frames-installed'), ENGINE_TAG)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

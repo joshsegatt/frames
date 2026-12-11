@@ -1035,6 +1035,9 @@ h2 {
   font-size: 12px;
   color: var(--text-3);
 }
+.field small.warn {
+  color: #f0b36b;
+}
 
 .field select,
 .field input[type='text'],

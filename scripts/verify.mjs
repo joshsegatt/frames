@@ -46,7 +46,10 @@ async function connect(target) {
 }
 
 mkdirSync('.verify', { recursive: true })
-const app = spawn(/** @type {any} */ (electron), [`--remote-debugging-port=${PORT}`, '.'], { stdio: 'ignore' })
+// O Windows marca a janela como escondida quando a tela apaga ou fica atrás de outra; aí o Chromium pausa
+// medições e animações e o editor não desenha as ligações. O teste não pode depender de alguém olhando a tela.
+const FLAGS = ['--disable-features=CalculateNativeWinOcclusion', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']
+const app = spawn(/** @type {any} */ (electron), [`--remote-debugging-port=${PORT}`, ...FLAGS, '.'], { stdio: 'ignore' })
 
 try {
   let main
@@ -95,20 +98,49 @@ try {
   await sleep(1200)
   await shot('05-historico')
 
-  // Ações do resultado: "Usar seed" preenche o campo; "Copiar" responde.
-  await js('document.querySelectorAll(".result .btn")[1].click()')
-  await js('document.querySelectorAll(".result .btn")[2].click()')
+  // Botão do resultado pelo texto (a ordem dos botões muda com o tempo).
+  const clickResult = text => js(`[...document.querySelectorAll('.result .btn')].find(b => b.innerText.includes(${JSON.stringify(text)}))?.click() ?? 'faltou'`)
+  // Ações do resultado: "Usar configurações" devolve a seed (e o resto) ao painel; "Copiar" responde.
+  await clickResult('Usar configurações')
+  await clickResult('Copiar')
   await js('document.querySelectorAll(".panel .tabs button")[1].click()')
   await sleep(400)
   const seedField = await js('document.querySelector(".panel input[type=text]").value')
-  const copyLabel = await js('document.querySelectorAll(".result .btn")[2]?.innerText')
+  const copyLabel = await js('[...document.querySelectorAll(".result .btn")].find(b => /copia/i.test(b.innerText))?.innerText')
   console.log('seed no campo:', seedField, '| botão copiar:', copyLabel)
-  if (!seedField || copyLabel !== 'Imagem copiada') throw new Error('Ações do resultado não responderam (Usar seed ou Copiar imagem).')
+  if (!seedField || copyLabel !== 'Imagem copiada') throw new Error('Ações do resultado não responderam (Usar configurações ou Copiar imagem).')
 
   // Favoritar: o botão muda e a imagem aparece na lista da lateral (gravado em disco).
   await js('document.querySelectorAll(".result .btn")[0].click()')
   await waitFor('favorito na lateral', 'document.querySelector(".result .btn")?.innerText.includes("Favorita") && !!document.querySelector(".side-list button")', 10)
   console.log('favoritos na lateral:', await js('document.querySelectorAll(".side-list button").length'))
+
+  // Variação: mesmas configurações, seed nova, imagem nova.
+  const beforeVar = await js('document.querySelector(".result img").src')
+  await js('document.querySelectorAll(".panel .tabs button")[0].click()')
+  await clickResult('Variação')
+  await waitFor('variação pronta', `!!document.querySelector('.result img') && document.querySelector('.result img').src !== ${JSON.stringify(beforeVar)}`, 300)
+  console.log('variação:', await js('document.querySelector(".caption-meta").innerText'))
+
+  // Cancelar no meio: a geração para, só ela, e a tela volta a aceitar pedidos.
+  await js('document.querySelector(".btn.primary").click()')
+  await waitFor('geração começou', '!!document.querySelector(".running")', 30)
+  await sleep(2500)
+  await js('[...document.querySelectorAll(".composer .btn")].find(b => b.innerText.includes("Cancelar")).click()')
+  await waitFor('cancelado', '!document.querySelector(".running")', 60)
+  console.log('cancelar:', await js('document.querySelector(".error")?.innerText ?? "sem mensagem"'), '| fila:', await js('document.querySelector(".reading b").innerText'))
+
+  // Abrir no Fluxo: o fluxo exato do resultado vai para o editor.
+  await clickResult('Abrir no Fluxo')
+  await waitFor('resultado aberto no editor', 'document.querySelector(".flow-note")?.innerText.includes("aberto")', 30)
+  console.log('resultado no editor:', await js('document.querySelector(".flow-note").innerText'), '| nós:', await js('document.querySelectorAll(".react-flow__node").length'))
+  await js('document.querySelectorAll(".top .tabs button")[0].click()')
+  await sleep(500)
+
+  // Segurança: a janela não navega para fora do app.
+  await js("location.href = 'https://example.com'")
+  await sleep(1500)
+  console.log('navegação externa bloqueada:', await js('location.protocol') === 'file:' ? 'sim' : 'NÃO')
 
   // Janela mínima (1120x700), com o painel em Avançado.
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
@@ -152,6 +184,26 @@ try {
   await sleep(800)
   console.log('vídeo:', await js('(document.querySelector(".notice h1") ?? document.querySelector(".panel .model-card b")).innerText'))
   await shot('21-video')
+  if (await js('!!document.querySelector(".panel .model-card b")')) {
+    // Modelo instalado: gera um vídeo curto de verdade (Rascunho, 2 s).
+    await js(`(() => {
+      const t = document.querySelector('.composer textarea')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'a red fox walking through fresh snow in a pine forest, soft morning light, slow tracking shot')
+      t.dispatchEvent(new Event('input', { bubbles: true }))
+      ;[...document.querySelectorAll('.panel .tabs button')].find(b => b.innerText === '2s').click()
+    })()`)
+    await sleep(300)
+    await js('document.querySelector(".btn.primary").click()')
+    await waitFor('vídeo começou', '!!document.querySelector(".running")', 30)
+    await waitFor('prévia do vídeo', '!!document.querySelector(".running .preview")', 600)
+    await sleep(3000)
+    await shot('24-video-gerando')
+    await waitFor('vídeo pronto', '!!document.querySelector(".result video") || !!document.querySelector(".error")', 1500)
+    await waitFor('player carregou o vídeo', 'document.querySelector(".result video")?.readyState >= 2', 30)
+    await sleep(2500)
+    console.log('vídeo gerado:', await js('document.querySelector(".error")?.innerText ?? document.querySelector(".caption-meta").innerText'), '| duração do arquivo:', await js('document.querySelector(".result video")?.duration?.toFixed(2)'))
+    await shot('23-video-resultado')
+  }
   await js('document.querySelectorAll(".top .tabs button")[0].click()')
   await sleep(400)
   await js('document.querySelectorAll(".nav-item")[3].click()')

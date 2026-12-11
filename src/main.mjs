@@ -1,12 +1,13 @@
 // @ts-check
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, protocol, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, protocol, session, shell } from 'electron'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statfsSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { checkpoints, options, runGraph, txt2img } from './engine/client.mjs'
 import { downloadModel } from './engine/download.mjs'
 import { VIDEO_TEMPLATE, videoPrompt } from './engine/video.mjs'
-import { enginePaths, framesHome, install, isInstalled } from './engine/install.mjs'
+import { ENGINE_TAG, enginePaths, framesHome, install, isInstalled, rollbackEngine } from './engine/install.mjs'
+import { pngText } from './renderer/flow/import.mjs'
 import { startEngine } from './engine/run.mjs'
 
 const dir = import.meta.dirname
@@ -27,7 +28,19 @@ const historyFile = path.join(data, 'frames-history.json')
 const outputFile = (/** @type {unknown} */ name) => path.join(outputDir, path.basename(String(name)))
 const inputDir = path.join(data, 'input')
 
-/** @typedef {{ file: string, prompt: string, seed: number, steps: number, cfg: number, width: number, height: number, model: string, seconds: number, at: number, fav?: boolean, kind?: 'video', duration?: number }} Entry */
+/**
+ * Uma geração no histórico. graph é o pedido exato que foi ao motor, engine a versão dele e params as configurações da tela:
+ * com isso o resultado pode ser refeito, variado ou aberto no editor de nós.
+ * @typedef {{ file: string, prompt: string, seed: number, steps: number, cfg: number, width: number, height: number, model: string, seconds: number, at: number,
+ *   fav?: boolean, kind?: 'video', duration?: number, graph?: Record<string, unknown>, engine?: string, params?: Record<string, unknown>, startImage?: string | null }} Entry
+ */
+
+/** Configurações da tela, como vieram: só objeto simples e pequeno vai para o histórico. @param {unknown} p */
+const keepParams = p => {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return undefined
+  const json = JSON.stringify(p)
+  return json.length <= 20_000 ? JSON.parse(json) : undefined
+}
 
 // Amostradores oferecidos na interface: nome do motor e o agendador que combina com ele.
 /** @type {Record<string, [string, string]>} */
@@ -60,6 +73,21 @@ let engine
 /** @type {Promise<{ gpu: string, vramGb: number, models: string[], loras: string[], samplers: string[], version: string }> | undefined} */
 let booting
 
+// A única página que fala com o processo principal é a interface do Frames, carregada do disco.
+const indexHtml = path.join(dir, '..', 'dist', 'index.html')
+const indexUrl = pathToFileURL(indexHtml).href
+
+/**
+ * Registra uma função para a interface, aceitando só pedidos da janela do Frames
+ * (nenhuma outra página, quadro embutido ou janela pode chamar o processo principal).
+ * @param {string} channel @param {(e: Electron.IpcMainInvokeEvent, ...args: any[]) => any} fn
+ */
+const handle = (channel, fn) =>
+  ipcMain.handle(channel, (e, ...args) => {
+    if (!win || e.sender !== win.webContents || e.senderFrame?.url !== indexUrl) throw new Error('Origem não autorizada.')
+    return fn(e, ...args)
+  })
+
 /** @param {string} channel @param {unknown} payload */
 const send = (channel, payload) => {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
@@ -74,7 +102,14 @@ function boot() {
       await install({ home, log })
     }
     send('frames:phase', 'starting')
-    engine = await startEngine({ home, log })
+    try {
+      engine = await startEngine({ home, log })
+    } catch (err) {
+      // Motor recém-atualizado que não liga: volta para a versão anterior guardada e tenta de novo.
+      if (!rollbackEngine(home)) throw err
+      log('A versão nova do motor não ligou; voltando para a anterior.')
+      engine = await startEngine({ home, log })
+    }
     const stats = await (await fetch(`${engine.url}/system_stats`)).json()
     const device = stats.devices?.[0]
     return {
@@ -94,11 +129,11 @@ function boot() {
   return booting
 }
 
-ipcMain.handle('frames:boot', boot)
-ipcMain.handle('frames:history', readHistory)
+handle('frames:boot', boot)
+handle('frames:history', readHistory)
 
 // Estado vivo para o rodapé: memória de vídeo em uso, fila do motor e espaço livre no disco dos modelos.
-ipcMain.handle('frames:status', async () => {
+handle('frames:status', async () => {
   if (!engine) return null
   const [stats, queue] = await Promise.all([fetch(`${engine.url}/system_stats`).then(r => r.json()), fetch(`${engine.url}/queue`).then(r => r.json())])
   const device = stats.devices?.[0]
@@ -111,10 +146,16 @@ ipcMain.handle('frames:status', async () => {
   }
 })
 
+// Trabalho em andamento no motor, por tela: Cancelar em Criar não derruba o que roda no Fluxo, e vice-versa.
+/** @type {Map<'create' | 'flow', string>} */
+const jobs = new Map()
+/** @param {'create' | 'flow'} origin */
+const queuedAs = origin => (/** @type {string} */ id) => jobs.set(origin, id)
+
 /** Lado em pixels, múltiplo de 64 (exigência do modelo). @param {number} n */
 const snap = n => Math.max(512, Math.round(n / 64) * 64)
 
-ipcMain.handle('frames:generate', async (_e, input) => {
+handle('frames:generate', async (_e, input) => {
   const { models, loras, samplers } = await boot()
   if (!engine) throw new Error('O motor não está ligado.')
   // Só passam ao motor os campos esperados, já validados.
@@ -136,36 +177,52 @@ ipcMain.handle('frames:generate', async (_e, input) => {
   if (lora && !loras.includes(lora.name)) throw new Error('Escolha um LoRA da lista.')
 
   const started = Date.now()
+  const graph = txt2img({ ckpt, prompt, negative, width, height, steps, cfg, seed, batch, sampler, scheduler, lora })
   const images = await runGraph(
     engine.url,
-    txt2img({ ckpt, prompt, negative, width, height, steps, cfg, seed, batch, sampler, scheduler, lora }),
+    graph,
     (done, total) => send('frames:progress', { done, total }),
     ({ mime, bytes }) => send('frames:preview', `data:${mime};base64,${bytes.toString('base64')}`),
-  )
+    undefined,
+    queuedAs('create'),
+  ).finally(() => jobs.delete('create'))
   if (!images.length) throw new Error('O motor terminou sem devolver imagem.')
   const seconds = Math.round((Date.now() - started) / 1000)
   // Em lote, o motor usa a mesma seed e muda o ruído por posição; cada imagem guarda a seed do pedido.
+  const params = keepParams(input?.params)
   /** @type {Entry[]} */
-  const entries = images.map(image => ({ file: image.filename, prompt, seed, steps, cfg, width, height, model: ckpt, seconds, at: Date.now() }))
+  const entries = images.map(image => ({ file: image.filename, prompt, seed, steps, cfg, width, height, model: ckpt, seconds, at: Date.now(), graph, engine: ENGINE_TAG, params }))
   addHistory(entries)
   return entries
 })
 
-ipcMain.handle('frames:favorite', (_e, file, fav) => {
+// Fluxo exato de um resultado, para abrir no editor. Gerações antigas: o pedido que o motor gravou dentro do PNG.
+handle('frames:entry-graph', (_e, file) => {
+  const name = path.basename(String(file))
+  const entry = readHistory().find(e => e.file === name)
+  if (entry?.graph) return entry.graph
+  if (!/\.png$/i.test(name) || !existsSync(outputFile(name))) return null
+  const raw = pngText(new Uint8Array(readFileSync(outputFile(name)))).prompt
+  return raw ? JSON.parse(raw) : null
+})
+
+handle('frames:favorite', (_e, file, fav) => {
   const list = readHistory().map(e => (e.file === path.basename(String(file)) ? { ...e, fav: !!fav } : e))
   writeFileSync(historyFile, JSON.stringify(list))
   return list
 })
 
-ipcMain.handle('frames:cancel', async () => {
-  if (engine) await fetch(`${engine.url}/interrupt`, { method: 'POST' })
+// Cancela só o trabalho daquela tela, pelo id (rodando ou ainda na fila). O /interrupt do motor pararia tudo.
+handle('frames:cancel', async (_e, origin) => {
+  const id = jobs.get(origin === 'flow' ? 'flow' : 'create')
+  if (engine && id) await fetch(`${engine.url}/api/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
 })
 
 // Modo Fluxo: o editor de nós do Frames monta o grafo; o motor só executa.
 
 /** @type {Promise<Record<string, any>> | undefined} */
 let catalog
-ipcMain.handle('frames:catalog', async () => {
+handle('frames:catalog', async () => {
   await boot()
   if (!engine) throw new Error('O motor não está ligado.')
   const url = engine.url
@@ -181,7 +238,7 @@ const firstValue = (prompt, names) => {
   for (const node of Object.values(prompt)) for (const n of names) if (n in node.inputs && !Array.isArray(node.inputs[n])) return node.inputs[n]
 }
 
-ipcMain.handle('frames:run-flow', async (_e, prompt) => {
+handle('frames:run-flow', async (_e, prompt) => {
   await boot()
   if (!engine || !catalog) return { ok: false, message: 'O motor não está ligado.', nodeErrors: {} }
   const known = await catalog
@@ -201,6 +258,7 @@ ipcMain.handle('frames:run-flow', async (_e, prompt) => {
       (done, total) => send('frames:progress', { done, total }),
       ({ mime, bytes }) => send('frames:preview', `data:${mime};base64,${bytes.toString('base64')}`),
       node => send('frames:node', node),
+      queuedAs('flow'),
     )
     const seconds = Math.round((Date.now() - started) / 1000)
     /** @type {Entry[]} */
@@ -220,6 +278,8 @@ ipcMain.handle('frames:run-flow', async (_e, prompt) => {
           model: String(firstValue(prompt, ['ckpt_name']) ?? ''),
           seconds,
           at: Date.now(),
+          graph: prompt,
+          engine: ENGINE_TAG,
         })
         return { node: img.node, src: `frames://output/${encodeURIComponent(img.filename)}` }
       }
@@ -231,12 +291,13 @@ ipcMain.handle('frames:run-flow', async (_e, prompt) => {
     const e = /** @type {Error & { nodeErrors?: Record<string, string> }} */ (err)
     return { ok: false, message: e.message, nodeErrors: e.nodeErrors ?? {} }
   } finally {
+    jobs.delete('flow')
     send('frames:node', null)
   }
 })
 
 // Abrir e salvar fluxos. O conteúdo é lido e interpretado pelo editor; aqui só o arquivo.
-ipcMain.handle('frames:flow-open', async () => {
+handle('frames:flow-open', async () => {
   if (!win) return null
   const res = await dialog.showOpenDialog(win, {
     title: 'Abrir fluxo',
@@ -249,7 +310,7 @@ ipcMain.handle('frames:flow-open', async () => {
   return { name: path.basename(file), bytes: readFileSync(file) }
 })
 
-ipcMain.handle('frames:flow-save', async (_e, name, content) => {
+handle('frames:flow-save', async (_e, name, content) => {
   if (!win) return null
   if (content?.format !== 'frames-flow' || !Array.isArray(content.nodes)) throw new Error('Fluxo inválido.')
   const text = JSON.stringify(content, null, 2)
@@ -348,7 +409,7 @@ async function installed(dirs) {
   return out
 }
 
-ipcMain.handle('frames:templates', async () => {
+handle('frames:templates', async () => {
   await boot()
   const list = await loadTemplates()
   const have = await installed(list.flatMap(t => t.models.map(m => m.directory)))
@@ -360,7 +421,7 @@ ipcMain.handle('frames:templates', async () => {
   }))
 })
 
-ipcMain.handle('frames:template-json', async (_e, name) => {
+handle('frames:template-json', async (_e, name) => {
   const t = (await loadTemplates()).find(x => x.name === name)
   if (!t) throw new Error('Fluxo pronto não encontrado.')
   // Copia para a pasta de entrada as imagens de exemplo que vieram com o motor.
@@ -377,7 +438,7 @@ ipcMain.handle('frames:template-json', async (_e, name) => {
 const downloads = new Map()
 
 // Baixa o que falta de um fluxo. Os endereços vêm do próprio arquivo do fluxo, nunca da interface.
-ipcMain.handle('frames:download', async (_e, name) => {
+handle('frames:download', async (_e, name) => {
   await boot()
   const t = (await loadTemplates()).find(x => x.name === name)
   if (!t) throw new Error('Fluxo pronto não encontrado.')
@@ -413,7 +474,7 @@ ipcMain.handle('frames:download', async (_e, name) => {
 
 // Vídeo: Wan 2.2 5B, montado a partir do fluxo pronto que vem com o motor.
 
-ipcMain.handle('frames:video-status', async () => {
+handle('frames:video-status', async () => {
   await boot()
   const t = (await loadTemplates()).find(x => x.name === VIDEO_TEMPLATE)
   if (!t) return { available: false, ready: false, missing: [], size: 0 }
@@ -436,12 +497,12 @@ async function uploadImage(bytes, prefix = 'frames_inicio') {
   return String((await res.json()).name)
 }
 
-ipcMain.handle('frames:upload-image', async (_e, bytes) => {
+handle('frames:upload-image', async (_e, bytes) => {
   await boot()
   return uploadImage(bytes, 'frames_imagem')
 })
 
-ipcMain.handle('frames:generate-video', async (_e, input) => {
+handle('frames:generate-video', async (_e, input) => {
   await boot()
   if (!engine) throw new Error('O motor não está ligado.')
   const t = (await loadTemplates()).find(x => x.name === VIDEO_TEMPLATE)
@@ -451,7 +512,10 @@ ipcMain.handle('frames:generate-video', async (_e, input) => {
   const prompt = String(input?.prompt ?? '').trim().slice(0, 5000)
   if (!prompt) throw new Error('Escreva o que você quer ver no vídeo.')
   const seed = Number.isSafeInteger(input?.seed) && input.seed >= 0 ? input.seed : Math.floor(Math.random() * 2 ** 32)
-  const image = input?.image ? await uploadImage(input.image) : null
+  // Imagem inicial: nova (bytes) ou a mesma de uma geração anterior (nome na pasta de entrada).
+  const reuse = input?.imageName ? path.basename(String(input.imageName)) : null
+  if (reuse && !existsSync(path.join(inputDir, reuse))) throw new Error('A imagem inicial daquela geração não está mais no computador.')
+  const image = input?.image ? await uploadImage(input.image) : reuse
   const template = JSON.parse(readFileSync(path.join(templatesDir, `${t.name}.json`), 'utf8'))
   const known = await (catalog ??= fetch(`${engine.url}/object_info`).then(r => r.json()))
   const built = videoPrompt(template, known, {
@@ -470,7 +534,9 @@ ipcMain.handle('frames:generate-video', async (_e, input) => {
     built.prompt,
     (done, total) => send('frames:progress', { done, total }),
     ({ mime, bytes }) => send('frames:preview', `data:${mime};base64,${bytes.toString('base64')}`),
-  )
+    undefined,
+    queuedAs('create'),
+  ).finally(() => jobs.delete('create'))
   const video = outputs.find(o => o.type === 'output' && !o.subfolder && /\.(mp4|webm|mov)$/i.test(o.filename))
   if (!video) throw new Error('O motor terminou sem devolver o vídeo.')
   const ks = built.prompt[built.samplerId].inputs
@@ -486,6 +552,10 @@ ipcMain.handle('frames:generate-video', async (_e, input) => {
     height: built.height,
     duration: built.seconds,
     model: 'Wan 2.2 5B',
+    graph: built.prompt,
+    engine: ENGINE_TAG,
+    params: keepParams(input?.params),
+    startImage: image,
     seconds: Math.round((Date.now() - started) / 1000),
     at: Date.now(),
   }
@@ -493,24 +563,25 @@ ipcMain.handle('frames:generate-video', async (_e, input) => {
   return entry
 })
 
-ipcMain.handle('frames:download-cancel', (_e, name) => downloads.get(name)?.abort())
+handle('frames:download-cancel', (_e, name) => downloads.get(name)?.abort())
 
-ipcMain.handle('frames:reveal', (_e, name) => shell.showItemInFolder(outputFile(name)))
+handle('frames:reveal', (_e, name) => shell.showItemInFolder(outputFile(name)))
 
-ipcMain.handle('frames:models-folder', async (_e, kind) => {
+handle('frames:models-folder', async (_e, kind) => {
   const folder = path.join(data, 'models', kind === 'loras' ? 'loras' : 'checkpoints')
   mkdirSync(folder, { recursive: true })
   await shell.openPath(folder)
 })
 
-ipcMain.handle('frames:copy', (_e, name) => {
+handle('frames:copy', (_e, name) => {
   const image = nativeImage.createFromPath(outputFile(name))
   if (image.isEmpty()) throw new Error('Não achei o arquivo da imagem.')
   clipboard.writeImage(image)
 })
 
 // frames://output/<arquivo>: serve as imagens geradas direto do disco, só da pasta de saída.
-protocol.registerSchemesAsPrivileged([{ scheme: 'frames', privileges: { standard: true, secure: true } }])
+// stream: o player de vídeo pede o arquivo em pedaços; sem isso o vídeo não toca.
+protocol.registerSchemesAsPrivileged([{ scheme: 'frames', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }])
 
 app.whenReady().then(async () => {
   protocol.handle('frames', request => {
@@ -533,10 +604,15 @@ app.whenReady().then(async () => {
     ...(existsSync(path.join(dir, '..', 'build', 'icon.ico')) ? { icon: path.join(dir, '..', 'build', 'icon.ico') } : {}),
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: BG, symbolColor: '#9b9ba1', height: TOP },
-    webPreferences: { preload: path.join(dir, 'preload.cjs') },
+    webPreferences: { preload: path.join(dir, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  await win.loadFile(path.join(dir, '..', 'dist', 'index.html'))
+  // A janela não sai da interface do Frames (link ou script não levam para outro site).
+  win.webContents.on('will-navigate', (e, url) => url !== indexUrl && e.preventDefault())
+  win.webContents.on('will-redirect', (e, url) => url !== indexUrl && e.preventDefault())
+  // Nada de câmera, microfone, notificações ou localização: o Frames não usa.
+  session.defaultSession.setPermissionRequestHandler((_wc, _perm, ok) => ok(false))
+  await win.loadFile(indexHtml)
 })
 
 app.on('window-all-closed', () => app.quit())

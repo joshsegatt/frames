@@ -661,7 +661,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone }: EditorPr
         <div className="flow-bar right">
           {busy && <span className="flow-progress">{progress ? `${progress.done} / ${progress.total} passos` : 'Preparando'}</span>}
           {busy ? (
-            <button className="btn" onClick={() => window.api.cancel()}>Cancelar</button>
+            <button className="btn" onClick={() => window.api.cancel('flow')}>Cancelar</button>
           ) : (
             <button className="btn primary" onClick={run} title="Executar (Ctrl+Enter)">
               <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">

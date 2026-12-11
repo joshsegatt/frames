@@ -21,7 +21,16 @@ export interface Entry {
   fav?: boolean
   kind?: 'video'
   duration?: number
+  graph?: Record<string, unknown>
+  engine?: string
+  params?: SavedParams
+  startImage?: string | null
 }
+
+/** Configurações da tela guardadas com cada resultado (para usar de novo ou variar). */
+export type SavedParams =
+  | { kind: 'image'; request: Omit<GenerateParams, 'params'>; ui: { prompt: string; style: string } }
+  | { kind: 'video'; request: Omit<VideoParams, 'params' | 'image' | 'imageName'>; ui: { prompt: string; style: string } }
 
 export interface Status {
   vramUsedGb: number
@@ -42,6 +51,7 @@ export interface GenerateParams {
   quality: 'draft' | 'full'
   sampler: string
   lora: { name: string; strength: number } | null
+  params?: SavedParams
 }
 
 export type FlowRun =
@@ -65,6 +75,8 @@ export interface VideoParams {
   steps: number
   seed: number | null
   image: Uint8Array | null
+  imageName?: string | null
+  params?: SavedParams
 }
 
 export interface Template {
@@ -94,7 +106,7 @@ declare global {
       status(): Promise<Status | null>
       generate(params: GenerateParams): Promise<Entry[]>
       favorite(file: string, fav: boolean): Promise<Entry[]>
-      cancel(): Promise<void>
+      cancel(origin: 'create' | 'flow'): Promise<void>
       catalog(): Promise<Record<string, unknown>>
       runFlow(prompt: Record<string, unknown>): Promise<FlowRun>
       openFlow(): Promise<{ name: string; bytes: Uint8Array } | null>
@@ -102,6 +114,7 @@ declare global {
       videoStatus(): Promise<VideoStatus>
       generateVideo(params: VideoParams): Promise<Entry>
       uploadImage(bytes: Uint8Array): Promise<string>
+      entryGraph(file: string): Promise<Record<string, unknown> | null>
       templateJson(name: string): Promise<unknown>
       download(name: string): Promise<void>
       cancelDownload(name: string): Promise<void>

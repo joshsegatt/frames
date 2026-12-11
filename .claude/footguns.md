@@ -5,3 +5,5 @@
 - `Win32_VideoController.AdapterRAM` trava em 4 GB (campo de 32 bits). Para VRAM real, perguntar ao motor (`/system_stats`), não ao Windows.
 - git com `core.autocrlf=true` (padrão do Windows) troca LF por CRLF no checkout e quebra edições por texto exato. O `.gitattributes` fixa `eol=lf`; se reaparecer CRLF, rodar `git add --renormalize .`.
 - React Flow 13: em `fitView({ padding })` um número é **pixel**, não fração (0.12 vira 0). Use pixels ou "10%".
+- Teste automatizado no Windows: com a tela apagada ou a janela coberta, o Chromium marca a página como oculta, pausa medições e o editor de nós não desenha ligações. O `scripts/verify.mjs` liga o Electron com `--disable-features=CalculateNativeWinOcclusion` e sem throttling.
+- Vídeo servido por protocolo próprio (`frames://`) só toca com `stream: true` em `registerSchemesAsPrivileged`.
