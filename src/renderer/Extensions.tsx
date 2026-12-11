@@ -92,7 +92,7 @@ export function Extensions({ boot, onBoot, focus, onFocusDone }: Props) {
                   </div>
                   <p>{e.description}</p>
                   <small>
-                    {e.repo} · {e.license} · versão {e.version} de {day(e.date)} · {e.nodes} nós · {size(e.bytes)}
+                    por {e.repo.split('/')[0]} · {e.license} · versão {e.version} de {day(e.date)} · {e.nodes} nós · {size(e.bytes)}
                   </small>
                   {e.notes.map(n => (
                     <small key={n} className="ext-note">

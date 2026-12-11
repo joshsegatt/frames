@@ -58,8 +58,42 @@ export interface Entry {
   startImage?: string | null
 }
 
+/** Arquivo de modelo no disco: pasta do motor, tamanho real e se é da pasta do Frames (own) ou de outra instalação. */
+export interface ModelFileInfo {
+  folder: string
+  name: string
+  bytes: number
+  own: boolean
+  /** "ckpt" (checkpoint), "tpl:<fluxo>" (modelo atual da aba Imagem) ou null. */
+  use: string | null
+}
+
+/** Um fluxo pronto aberto no modo simples (Modo App). */
+export interface AppInfo {
+  name: string
+  title: string
+  summary: string
+  thumb: string | null
+  app: 'image' | 'video'
+  size: number
+  missing: string[]
+  controls: { id: string; kind: 'text' | 'negative' | 'image' | 'format' | 'duration' | 'seed'; label: string; value: unknown; min?: number; max?: number }[]
+}
+
+/** O que o Modo App manda para gerar. images: id do controle -> imagem nova (bytes) ou de uma geração anterior (name). */
+export interface AppRequest {
+  template: string
+  text: string
+  negative: string
+  format?: string
+  seconds?: number
+  seed: number | null
+  images?: Record<string, { bytes?: Uint8Array | null; name?: string }>
+}
+
 /** Configurações da tela guardadas com cada resultado (para usar de novo ou variar). */
 export type SavedParams =
+  | { kind: 'app'; request: Omit<AppRequest, 'images'> & { images?: Record<string, { name: string }> }; ui: { prompt: string; style: string } }
   | { kind: 'image'; request: Omit<GenerateParams, 'params' | 'image' | 'imageName'>; ui: { prompt: string; style: string } }
   | { kind: 'video'; request: Omit<VideoParams, 'params' | 'image' | 'imageName'>; ui: { prompt: string; style: string } }
 
@@ -129,7 +163,14 @@ export interface Template {
   name: string
   title: string
   description: string
+  /** Primeira frase da descrição. */
+  summary: string
   category: string
+  /** Para que serve, na língua do Frames. */
+  objective: 'create' | 'edit' | 'video' | 'tools' | 'other'
+  /** Aba em que roda no modo simples; null: só nos nós (appReason diz por quê). */
+  app: 'image' | 'video' | null
+  appReason: string | null
   tags: string[]
   size: number
   thumb: string | null
@@ -172,6 +213,10 @@ declare global {
       uploadImage(bytes: Uint8Array): Promise<string>
       entryGraph(file: string): Promise<Record<string, unknown> | null>
       templateJson(name: string): Promise<unknown>
+      appSpec(name: string): Promise<AppInfo>
+      modelFiles(): Promise<ModelFileInfo[]>
+      removeModel(folder: string, name: string): Promise<BootInfo | null>
+      runApp(name: string, input: Omit<AppRequest, 'template'> & { params?: SavedParams }): Promise<Entry[]>
       download(name: string): Promise<void>
       cancelDownload(name: string): Promise<void>
       saveFlow(name: string, content: unknown): Promise<string | null>

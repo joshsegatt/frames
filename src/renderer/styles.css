@@ -1327,8 +1327,8 @@ input[type='range']::-webkit-slider-thumb {
 
 .tpl-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  gap: 14px;
 }
 .tpl {
   display: flex;
@@ -1344,7 +1344,9 @@ input[type='range']::-webkit-slider-thumb {
 }
 .tpl-thumb {
   position: relative;
+  width: 100%;
   aspect-ratio: 16 / 10;
+  cursor: pointer;
   display: grid;
   place-items: center;
   background: var(--s1);
@@ -1375,8 +1377,11 @@ input[type='range']::-webkit-slider-thumb {
   padding: 14px 16px 10px;
 }
 .tpl-body h2 {
-  font-size: 15px;
+  overflow: hidden;
+  font-size: 14px;
   letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tpl-body p {
   display: -webkit-box;
@@ -1393,14 +1398,23 @@ input[type='range']::-webkit-slider-thumb {
 }
 .tpl-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px 14px 16px;
+  gap: 8px 10px;
+  padding: 6px 14px 14px 16px;
 }
+/* Status numa linha própria; ações embaixo, alinhadas à direita, sem quebrar. */
 .tpl-status {
-  margin-right: auto;
+  flex-basis: 100%;
   color: var(--text-3);
   font-size: 12.5px;
+}
+.tpl-foot .btn,
+.tpl-foot .link {
+  white-space: nowrap;
+}
+.tpl-foot .btn:first-of-type {
+  margin-left: auto;
 }
 .tpl-status.ok {
   color: var(--ok);
@@ -1411,7 +1425,7 @@ input[type='range']::-webkit-slider-thumb {
 }
 .tpl-progress {
   position: relative;
-  flex: 1;
+  flex: 1 1 100%;
   margin-right: 4px;
   font-size: 12px;
   color: var(--text-2);
@@ -1425,6 +1439,24 @@ input[type='range']::-webkit-slider-thumb {
   background: linear-gradient(90deg, #ff8a3d, var(--accent));
   box-shadow: 0 0 10px rgb(255 106 26 / 0.6);
   transition: width 0.3s var(--ease);
+}
+.tpl-fit {
+  font-weight: 600;
+  color: var(--ok);
+}
+.tpl-fit[data-level='slow'] {
+  color: color-mix(in srgb, var(--accent) 55%, var(--text));
+}
+.tpl-fit[data-level='no'] {
+  color: var(--danger);
+}
+.tpl-foot .link {
+  font-size: 12.5px;
+}
+.chip-count {
+  margin-left: 2px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }
 .tpl-error {
   padding: 0 16px 14px;
@@ -1581,4 +1613,95 @@ input[type='range']::-webkit-slider-thumb {
   color: color-mix(in srgb, var(--accent) 55%, var(--text));
   background: color-mix(in srgb, var(--accent) 8%, var(--bg));
   box-shadow: inset 0 0 0 1px rgb(255 106 26 / 0.3);
+}
+
+/* Modo App: fluxo pronto aberto no modo simples */
+.app-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.app-head img {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-s);
+  object-fit: cover;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.app-head div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.app-head b {
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+.app-head small {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.app-links {
+  display: flex;
+  gap: 16px;
+  margin-top: -10px;
+}
+.app-missing {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--r-m);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+  box-shadow: inset 0 0 0 1px rgb(255 106 26 / 0.3);
+  font-size: 13px;
+}
+.app-missing small {
+  color: var(--ok);
+  font-size: 12.5px;
+}
+.app-missing small[data-level='slow'] {
+  color: color-mix(in srgb, var(--accent) 55%, var(--text));
+}
+.app-missing small[data-level='no'] {
+  color: var(--danger);
+}
+.app-missing .btn {
+  justify-self: start;
+}
+.app-missing .dl {
+  margin-top: 0;
+}
+
+/* Página Modelos */
+.model-group {
+  display: grid;
+  gap: 10px;
+}
+.model-group h2 {
+  margin-top: 8px;
+}
+.model-row {
+  flex-wrap: wrap;
+}
+.model-info {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.model-info small {
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.model-row .ext-confirm {
+  flex-basis: 100%;
+}
+.model-row .tpl-progress {
+  flex: 0 0 200px;
 }

@@ -20,13 +20,13 @@ export const IMAGE_TEMPLATES = [
   'image_qwen_image',
 ]
 
-const isLink = (/** @type {unknown} */ v) => Array.isArray(v) && v.length === 2 && typeof v[0] === 'string'
+export const isLink = (/** @type {unknown} */ v) => Array.isArray(v) && v.length === 2 && typeof v[0] === 'string'
 
 /**
  * Nó de texto que alimenta uma entrada de condicionamento, subindo pelas ligações de CONDITIONING.
  * @param {Prompt} prompt @param {Catalog} catalog @param {unknown} start
  */
-function textNode(prompt, catalog, start) {
+export function textNode(prompt, catalog, start) {
   const queue = isLink(start) ? [/** @type {[string, number]} */ (start)[0]] : []
   const seen = new Set()
   while (queue.length) {
@@ -46,7 +46,7 @@ function textNode(prompt, catalog, start) {
 }
 
 /** O amostrador do fluxo e as entradas de condicionamento positivo e negativo dele. @param {Prompt} prompt */
-function samplerOf(prompt) {
+export function samplerOf(prompt) {
   const samplers = Object.values(prompt).filter(n => n.class_type === 'KSampler' || n.class_type === 'SamplerCustomAdvanced')
   if (samplers.length !== 1) return null
   const s = samplers[0]
@@ -64,7 +64,7 @@ function samplerOf(prompt) {
  * @param {Prompt} prompt @param {Record<string, unknown>} inputs @param {string} key @param {unknown} value @param {boolean} [cut]
  * @returns {boolean}
  */
-function put(prompt, inputs, key, value, cut = false) {
+export function put(prompt, inputs, key, value, cut = false) {
   const v = inputs[key]
   if (!isLink(v)) return (inputs[key] = value), true
   const src = prompt[/** @type {[string, number]} */ (v)[0]]
