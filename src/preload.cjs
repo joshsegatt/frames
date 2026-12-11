@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('api', {
   cancelDownload: call('frames:download-cancel'),
   saveFlow: (/** @type {string} */ name, /** @type {unknown} */ content) => ipcRenderer.invoke('frames:flow-save', name, content),
   reveal: call('frames:reveal'),
+  trash: call('frames:trash'),
   copy: call('frames:copy'),
   openModelsFolder: call('frames:models-folder'),
   modelFiles: call('frames:model-files'),

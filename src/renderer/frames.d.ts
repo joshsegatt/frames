@@ -221,6 +221,8 @@ declare global {
       cancelDownload(name: string): Promise<void>
       saveFlow(name: string, content: unknown): Promise<string | null>
       reveal(file: string): Promise<void>
+      /** Manda o resultado para a Lixeira e devolve o histórico sem ele. */
+      trash(file: string): Promise<Entry[]>
       copy(file: string): Promise<void>
       openModelsFolder(kind: 'checkpoints' | 'loras'): Promise<void>
       onPhase(cb: (phase: 'installing' | 'starting') => void): Unsubscribe

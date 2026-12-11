@@ -6,8 +6,10 @@
   min-height: 0;
   border-radius: var(--r-l);
   overflow: hidden;
-  background: var(--slab);
-  box-shadow: var(--slab-shadow);
+  /* A mesa dos nós é o preto do app, afundada; os nós são as peças claras em cima. */
+  background: var(--well);
+  box-shadow: var(--well-shadow);
+  container: flow / inline-size;
 }
 .flow .react-flow {
   background: transparent;
@@ -272,6 +274,69 @@
 .flow-bar .btn.primary {
   padding-inline: 18px 22px;
 }
+/* Editor estreito: a barra vira só ícones (nome na dica e no aria-label); os atalhos saem do rodapé. */
+@container flow (max-width: 1080px) {
+  .flow-hint {
+    display: none;
+  }
+  .flow-bar .lbl {
+    display: none;
+  }
+  .flow-bar.left .btn {
+    padding-inline: 9px;
+  }
+  .flow-bar .flow-name {
+    width: 150px;
+  }
+}
+
+/* Zoom e minimapa, no rodapé do editor */
+.flow-zoom {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 99px;
+  background: rgb(11 11 13 / 0.8);
+  backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), inset 0 0 0 1px rgb(255 255 255 / 0.06), 0 10px 30px rgb(0 0 0 / 0.5);
+}
+.flow-zoom .btn.icon {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text-2);
+}
+.flow-zoom .btn.icon:hover {
+  color: var(--text);
+}
+.flow-zoom-value {
+  min-width: 52px;
+  padding: 6px 4px;
+  border-radius: 99px;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.flow-zoom-value:hover {
+  background: rgb(255 255 255 / 0.06);
+}
+.flow .react-flow__panel.bottom.left {
+  margin: 12px;
+}
+.flow-minimap.react-flow__minimap {
+  margin: 12px;
+  border-radius: var(--r-m);
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), inset 0 0 0 1px rgb(255 255 255 / 0.06), 0 10px 30px rgb(0 0 0 / 0.5);
+}
+.flow-minimap .react-flow__minimap-mask {
+  stroke: rgb(255 106 26 / 0.6);
+  stroke-width: 1.5;
+}
 .flow-progress {
   padding: 0 6px 0 10px;
   color: var(--text-2);
@@ -305,9 +370,11 @@
 .flow-hint {
   position: absolute;
   z-index: 5;
-  left: 0;
-  right: 0;
-  bottom: 12px;
+  /* Entre o zoom (esquerda) e o minimapa (direita), sem passar por cima deles. */
+  left: 230px;
+  right: 236px;
+  bottom: 14px;
+  text-wrap: balance;
   font-size: 12px;
   color: var(--text-3);
   text-align: center;
@@ -575,7 +642,7 @@
   padding: 3px 6px;
   margin-left: -6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: transparent;
   color: var(--text);
   font: inherit;
@@ -643,13 +710,27 @@
 }
 .flow-queue li {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: 40px 1fr auto;
   align-items: center;
   gap: 1px 10px;
   padding: 7px 0;
 }
 .flow-queue li + li {
   box-shadow: inset 0 1px 0 var(--line);
+}
+.flow-queue-thumb {
+  grid-row: 1 / span 2;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-s);
+  background: var(--well);
+  box-shadow: var(--well-shadow);
+  overflow: hidden;
+}
+.flow-queue-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .flow-queue-name {
   min-width: 0;
@@ -659,7 +740,7 @@
   font-weight: 600;
 }
 .flow-queue-state {
-  grid-column: 1;
+  grid-column: 2;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
@@ -673,7 +754,7 @@
   color: var(--danger);
 }
 .flow-queue .btn {
-  grid-column: 2;
+  grid-column: 3;
   grid-row: 1 / span 2;
 }
 

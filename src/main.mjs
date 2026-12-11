@@ -456,6 +456,17 @@ handle('frames:favorite', (_e, file, fav) => {
   return list
 })
 
+// Manda um resultado para a Lixeira (dá para recuperar de lá). Só arquivos do histórico, só da pasta de saída.
+handle('frames:trash', async (_e, file) => {
+  const name = path.basename(String(file))
+  if (!readHistory().some(e => e.file === name)) throw new Error('Esse resultado não está mais no histórico.')
+  await shell.trashItem(outputFile(name))
+  // readHistory já descarta o que saiu do disco; gravar a lista limpa tira a entrada de vez.
+  const list = readHistory()
+  writeFileSync(historyFile, JSON.stringify(list))
+  return list
+})
+
 // Cancela só o trabalho daquela tela, pelo id (rodando ou ainda na fila). O /interrupt do motor pararia tudo.
 handle('frames:cancel', async (_e, origin) => {
   if (origin === 'flow') await Promise.all([...jobs.keys()].filter(k => k.startsWith('flow:')).map(cancel))

@@ -3,7 +3,9 @@ import {
   Background,
   BackgroundVariant,
   Handle,
+  MiniMap,
   NodeResizer,
+  Panel,
   Position,
   ReactFlow,
   ReactFlowProvider,
@@ -12,6 +14,7 @@ import {
   useNodeConnections,
   useNodesState,
   useReactFlow,
+  useViewportStore,
   type Connection,
   type Edge,
   type EdgeChangeset,
@@ -29,6 +32,7 @@ import {
   defaultValues,
   fromPrompt,
   inputType,
+  nodeHeight,
   parseCatalog,
   toPrompt,
   type Catalog,
@@ -53,6 +57,8 @@ const STORE = 'frames.flow.v2'
 const UNTITLED = 'Sem título'
 // Folga do enquadramento em pixels (no React Flow 13 número é pixel, não fração); em cima e embaixo ficam as barras e o aviso.
 const FIT_PADDING = { top: 76, bottom: 76, left: 32, right: 32 }
+// Ajustar à tela não afasta além de 60%: abaixo disso o texto dos nós fica com menos de 8 px. Fluxo maior: o minimapa mostra o resto.
+const FIT = { padding: FIT_PADDING, minZoom: 0.6 }
 
 // Nomes em português para os nós e campos mais usados; o resto vem do motor.
 const TITLES: Record<string, string> = {
@@ -384,6 +390,10 @@ const boxOf = (n: AnyNode) => ({ x: n.position.x, y: n.position.y, w: n.measured
 
 function defaultFlow(catalog: Catalog, models: string[]) {
   const graph = fromPrompt(txt2img({ ckpt: models[0] ?? '', prompt: 'a lighthouse on a cliff at sunset, crashing waves, cinematic photo', negative: 'blurry, low quality', seed: 42 }), catalog)
+  // 4 colunas em vez de 5 (Salvar embaixo de Decodificar): o fluxo padrão cabe inteiro na tela sem afastar abaixo de 60%.
+  const decode = graph.nodes.find(n => n.type === 'VAEDecode')
+  const save = graph.nodes.find(n => n.type === 'SaveImage')
+  if (decode && save) save.position = { x: decode.position.x, y: decode.position.y + nodeHeight(catalog.VAEDecode) + 32 }
   return { ...graph, groups: [] as FlowGroup[] }
 }
 
@@ -468,7 +478,30 @@ type EditorProps = {
   onIncomingDone: () => void
   onNeedExtension: (id: string) => void
 }
-type Run = { id: string; label: string; state: 'waiting' | 'running' | 'done' | 'error' | 'canceled'; progress?: { done: number; total: number }; text?: string }
+type Run = { id: string; label: string; state: 'waiting' | 'running' | 'done' | 'error' | 'canceled'; progress?: { done: number; total: number }; text?: string; thumb?: string }
+
+// Zoom em %, com aproximar, afastar e ajustar. Componente à parte: só ele redesenha a cada passo de zoom.
+function ZoomControls() {
+  const zoom = useViewportStore(s => Math.round(s.transform[2] * 100))
+  const flow = useReactFlow()
+  return (
+    <div className="flow-zoom" role="group" aria-label="Zoom">
+      <button className="btn icon" onClick={() => flow.zoomOut({ duration: 200 })} aria-label="Afastar" title="Afastar">
+        <Icon d="M5 10h10" />
+      </button>
+      <button className="flow-zoom-value" onClick={() => flow.zoomTo(1, { duration: 300 })} title="Voltar a 100%" aria-label={`Zoom ${zoom}%. Voltar a 100%`}>
+        {zoom}%
+      </button>
+      <button className="btn icon" onClick={() => flow.zoomIn({ duration: 200 })} aria-label="Aproximar" title="Aproximar">
+        <Icon d="M10 4.5v11M4.5 10h11" />
+      </button>
+      <button className="btn icon" onClick={() => flow.fitView({ ...FIT, duration: 400 })} aria-label="Ajustar à tela" title="Ajustar à tela">
+        <Icon d="M4 8V4h4M12 4h4v4M16 12v4h-4M8 16H4v-4" />
+      </button>
+    </div>
+  )
+}
+const minimapColor = (n: Node) => (n.type === 'fgroup' ? 'rgb(255 255 255 / 0.04)' : n.selected ? '#ff6a1a' : '#6a6a74')
 type Snapshot = { nodes: AnyNode[]; edges: Edge[] }
 
 // Nó de saída temporário para "Executar até aqui" num nó que não é de saída.
@@ -497,7 +530,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
   const fitWhenMeasured = (ids: string[], tries = 0) => {
     const ns = flow.getNodes()
     const ready = ns.length === ids.length && ns.every(n => ids.includes(n.id) && n.measured?.width)
-    if (ready || tries > 60) flow.fitView({ padding: FIT_PADDING, duration: tries ? 300 : 0 })
+    if (ready || tries > 60) flow.fitView({ ...FIT, duration: tries ? 300 : 0 })
     else requestAnimationFrame(() => fitWhenMeasured(ids, tries + 1))
   }
   useEffect(() => fitWhenMeasured([...initial.groups.map(g => g.id), ...initial.nodes.map(n => n.id)]), []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -813,12 +846,16 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
     }
     let request: Record<string, unknown> = prompt
     let targets: string[] | undefined
-    let label = name
+    // Na fila, o começo do texto do fluxo diz mais que o nome ("Sem título").
+    const text = Object.values(prompt)
+      .flatMap(n => Object.entries((n as { inputs: Record<string, unknown> }).inputs))
+      .find(([k, v]) => (k === 'text' || k === 'prompt') && typeof v === 'string' && v.trim().length > 2)?.[1] as string | undefined
+    let label = text ? text.trim().replace(/\s+/g, ' ').slice(0, 80) : name
     if (target) {
       const node = nodes.find(n => n.id === target)
       const def = node && isFrames(node) ? catalog[node.data.type] : undefined
       if (!def) return
-      label = `Até ${title(def)}`
+      label = `Até ${title(def)} · ${label}`
       const only = Object.fromEntries(Object.entries(prompt).filter(([id]) => needed!.has(id)))
       if (def.outputNode) {
         request = only
@@ -855,7 +892,8 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
       const byNode: Record<string, string[]> = {}
       for (const r of res.results) (byNode[r.node === UNTIL ? target! : r.node] ??= []).push(r.src)
       if (here) patchNodes(n => (n.id in request || byNode[n.id] ? { status: n.id in request ? 'done' : n.data.status, images: byNode[n.id] ?? n.data.images } : null))
-      finish({ state: 'done', text: `Pronto em ${res.seconds}s${res.saved.length ? ` · ${res.saved.length} no histórico` : ''}` })
+      const thumb = res.results.find(r => !/\.(mp4|webm|mov|mkv)(\?|$)/i.test(r.src))?.src
+      finish({ state: 'done', thumb, text: `Pronto em ${res.seconds}s${res.saved.length ? ` · ${res.saved.length} no histórico` : ''}` })
       if (res.saved.length) onSaved(res.saved)
     } catch (err) {
       finish({ state: 'error', text: message(err) })
@@ -944,17 +982,22 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
           proOptions={{ hideAttribution: true }}
         >
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#26262b" />
+          <MiniMap className="flow-minimap" nodeColor={minimapColor} nodeStrokeWidth={0} nodeBorderRadius={6} bgColor="#0b0b0d" maskColor="rgb(0 0 0 / 0.55)" pannable zoomable ariaLabel="Minimapa do fluxo" />
+          <Panel position="bottom-left">
+            <ZoomControls />
+          </Panel>
         </ReactFlow>
 
         <div className="flow-bar left">
           <input className="flow-name nodrag" value={name} onChange={e => setName(e.target.value.slice(0, 80))} aria-label="Nome do fluxo" spellCheck={false} />
-          <button className="btn" onClick={openFile} title="Abrir (Ctrl+O)">
+          {/* Janela estreita: os rótulos somem (flow.css) e fica o ícone, com o nome no aria-label e na dica. */}
+          <button className="btn" onClick={openFile} title="Abrir (Ctrl+O)" aria-label="Abrir">
             <Icon d="M3 6a1.5 1.5 0 0 1 1.5-1.5H8L9.5 6h6A1.5 1.5 0 0 1 17 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z" />
-            Abrir
+            <span className="lbl">Abrir</span>
           </button>
-          <button className="btn" onClick={saveFile} title="Salvar (Ctrl+S)">
+          <button className="btn" onClick={saveFile} title="Salvar (Ctrl+S)" aria-label="Salvar">
             <Icon d="M5 3.5h8l3 3v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1zM7 3.5v4h5v-4M7 16.5v-5h6v5" />
-            Salvar
+            <span className="lbl">Salvar</span>
           </button>
           <span className="flow-sep" />
           <button className="btn icon" onClick={undo} title="Desfazer (Ctrl+Z)" aria-label="Desfazer">
@@ -963,12 +1006,14 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
           <button className="btn icon" onClick={redo} title="Refazer (Ctrl+Y)" aria-label="Refazer">
             <Icon d="M12.5 7.5H7a3.5 3.5 0 0 0 0 7h2M12.5 7.5 10 5M12.5 7.5 10 10" />
           </button>
-          <button className="btn" onClick={() => openPalette()} title="Adicionar nó (/)">
+          <button className="btn" onClick={() => openPalette()} title="Adicionar nó (/)" aria-label="Adicionar nó">
             <Icon d="M10 4.5v11M4.5 10h11" />
-            Adicionar nó
+            <span className="lbl">Adicionar nó</span>
           </button>
-          <button className="btn" onClick={() => flow.fitView({ padding: FIT_PADDING, duration: 400 })}>Ajustar à tela</button>
-          <button className="btn" onClick={resetFlow}>Fluxo padrão</button>
+          <button className="btn" onClick={resetFlow} title="Troca pelo fluxo padrão (dá para desfazer)" aria-label="Fluxo padrão">
+            <Icon d="M4 10a6 6 0 1 0 1.8-4.3M4 4v3.5h3.5" />
+            <span className="lbl">Fluxo padrão</span>
+          </button>
         </div>
 
         <div className="flow-bar right">
@@ -998,7 +1043,10 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
             <ol>
               {runs.map((r, i) => (
                 <li key={r.id} data-state={r.state}>
-                  <span className="flow-queue-name">{r.label}</span>
+                  <span className="flow-queue-thumb">{r.thumb && <img src={r.thumb} alt="" />}</span>
+                  <span className="flow-queue-name" title={r.label}>
+                    {r.label}
+                  </span>
                   <span className="flow-queue-state" role="status">
                     {r.state === 'waiting'
                       ? `Na fila · ${active.findIndex(a => a.id === r.id) + 1}º`
