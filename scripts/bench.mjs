@@ -21,7 +21,7 @@ try {
   await js('document.querySelectorAll(".top .tabs button")[2].click()')
   await waitFor('editor aberto', '!!document.querySelector(".react-flow__node")', 120)
   // Começa do fluxo padrão (o editor guarda o último fluxo; sem isso a medição de abrir pegaria o pesado já aberto).
-  await js('[...document.querySelectorAll(".flow-bar .btn")].find(b => b.innerText === "Fluxo padrão").click()')
+  await js('[...document.querySelectorAll(".flow-bar .btn")].find(b => b.getAttribute("aria-label") === "Fluxo padrão").click()')
   await waitFor('fluxo padrão', 'document.querySelectorAll(".react-flow__node-frames").length === 7', 10)
   await sleep(800)
 
@@ -40,6 +40,13 @@ try {
     check()
   })`)
   await sleep(1500)
+  // Medições sempre com o fluxo inteiro afastado (10%), como antes do zoom mínimo de 60% no "Ajustar à tela":
+  // o número só muda se o código mudar, não porque o enquadramento inicial mudou.
+  for (let i = 0; i < 20 && (await js('parseInt(document.querySelector(".flow-zoom-value").innerText)')) > 10; i++) {
+    await js('document.querySelector(\'.flow-zoom [aria-label="Afastar"]\').click()')
+    await sleep(250)
+  }
+  console.log('zoom no começo das medições:', await js('document.querySelector(".flow-zoom-value").innerText'))
 
   // Quadros por segundo e quadro mais lento enquanto algo acontece (eventos reais de mouse e teclado).
   const frames = () =>
@@ -93,7 +100,7 @@ try {
   const typing = { ...(await stop()), ms: Date.now() - t0 }
 
   // Arrastar enquanto o motor gera: fluxo padrão com seed nova, arrasta durante a execução.
-  await js('[...document.querySelectorAll(".flow-bar .btn")].find(b => b.innerText === "Fluxo padrão").click()')
+  await js('[...document.querySelectorAll(".flow-bar .btn")].find(b => b.getAttribute("aria-label") === "Fluxo padrão").click()')
   await waitFor('fluxo padrão', 'document.querySelectorAll(".react-flow__node-frames").length === 7', 10)
   await sleep(800)
   await js(`(() => {

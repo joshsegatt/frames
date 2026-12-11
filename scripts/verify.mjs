@@ -54,8 +54,17 @@ try {
   await sleep(1200)
   await shot('05-historico')
 
-  // Botão do resultado pelo texto (a ordem dos botões muda com o tempo).
-  const clickResult = text => js(`[...document.querySelectorAll('.result .btn')].find(b => b.innerText.includes(${JSON.stringify(text)}))?.click() ?? 'faltou'`)
+  // Botão do resultado pelo texto (a ordem dos botões muda com o tempo); o que não está à vista fica no menu "Mais".
+  const clickResult = text =>
+    js(`(() => {
+      const t = ${JSON.stringify(text)}
+      const visible = [...document.querySelectorAll('.result figcaption > .btn')].find(b => b.innerText.includes(t))
+      if (visible) return visible.click()
+      document.querySelector('[popovertarget="result-more"]').click()
+      const item = [...document.querySelectorAll('#result-more button')].find(b => b.innerText.includes(t))
+      if (!item) throw new Error('Ação do resultado sumiu: ' + t)
+      item.click()
+    })()`)
   // Ações do resultado: "Usar configurações" devolve a seed (e o resto) ao painel; "Copiar" responde.
   await clickResult('Usar configurações')
   await clickResult('Copiar')
@@ -67,8 +76,8 @@ try {
   if (!seedField || copyLabel !== 'Imagem copiada') throw new Error('Ações do resultado não responderam (Usar configurações ou Copiar imagem).')
 
   // Favoritar: o botão muda e a imagem aparece na lista da lateral (gravado em disco).
-  await js('document.querySelectorAll(".result .btn")[0].click()')
-  await waitFor('favorito na lateral', 'document.querySelector(".result .btn")?.innerText.includes("Favorita") && !!document.querySelector(".side-list button")', 10)
+  await clickResult('Favoritar')
+  await waitFor('favorito na lateral', '[...document.querySelectorAll(".result .btn")].some(b => b.innerText.includes("Favorita")) && !!document.querySelector(".side-list button")', 10)
   console.log('favoritos na lateral:', await js('document.querySelectorAll(".side-list button").length'))
 
   // Variação: mesmas configurações, seed nova, imagem nova.
@@ -84,7 +93,9 @@ try {
   await sleep(2500)
   await js('[...document.querySelectorAll(".composer .btn")].find(b => b.innerText.includes("Cancelar")).click()')
   await waitFor('cancelado', '!document.querySelector(".running")', 60)
-  console.log('cancelar:', await js('document.querySelector(".error")?.innerText ?? "sem mensagem"'), '| fila:', await js('document.querySelector(".reading b").innerText'))
+  console.log('cancelar:', await js('document.querySelector(".error")?.innerText ?? "sem mensagem"'), '| neutro:', await js('!!document.querySelector(".error.neutral")'), '| fila:', await js('document.querySelector(".reading b").innerText'))
+  if (!(await js('document.querySelector(".error.neutral")?.innerText === "Cancelado."'))) throw new Error('Cancelar deveria mostrar "Cancelado." em tom neutro, não erro.')
+  await shot('38-cancelado')
 
   // Abrir no Fluxo: o fluxo exato do resultado vai para o editor.
   await clickResult('Abrir no Fluxo')
@@ -92,6 +103,26 @@ try {
   console.log('resultado no editor:', await js('document.querySelector(".flow-note").innerText'), '| nós:', await js('document.querySelectorAll(".react-flow__node").length'))
   await js('document.querySelectorAll(".top .tabs button")[0].click()')
   await sleep(500)
+
+  // Menu "Mais" e Excluir: confirmação no rodapé; o arquivo vai para a Lixeira e sai do histórico.
+  console.log('ações à vista:', await js('[...document.querySelectorAll(".result figcaption > .btn")].map(b => b.innerText || b.getAttribute("aria-label")).join(" | ")'))
+  await js('document.querySelector(\'[popovertarget="result-more"]\').click()')
+  await sleep(400)
+  console.log('menu Mais:', await js('[...document.querySelectorAll("#result-more button")].map(b => b.innerText).join(" | ")'))
+  await shot('39-menu-mais')
+  const trashed = await js('decodeURIComponent(document.querySelector(".result img").src.split("/").pop())')
+  await js('[...document.querySelectorAll("#result-more button")].find(b => b.innerText === "Excluir").click()')
+  await waitFor('confirmação de excluir', '!!document.querySelector(".result .confirm")', 5)
+  await shot('40-excluir')
+  await js('[...document.querySelectorAll(".result .confirm .btn")].find(b => b.innerText === "Excluir").click()')
+  await waitFor('resultado excluído', '!document.querySelector(".result")', 10)
+  const outFile = path.join(enginePaths(framesHome()).data, 'output', trashed)
+  // O resultado sai da tela antes (vídeo tocando segura o arquivo); a Lixeira termina logo depois.
+  for (let i = 0; i < 40 && existsSync(outFile); i++) await sleep(250)
+  const trashError = await js('document.querySelector(".error:not(.neutral)")?.innerText ?? ""')
+  if (trashError) throw new Error('Excluir deu erro: ' + trashError)
+  console.log('excluir:', trashed, existsSync(outFile) ? 'AINDA NO DISCO' : 'foi para a Lixeira')
+  if (existsSync(outFile)) throw new Error('Excluir não tirou o arquivo da pasta de saída.')
 
   // Segurança: a janela não navega para fora do app.
   await js("location.href = 'https://example.com'")
@@ -191,6 +222,8 @@ try {
 
   await js('document.querySelectorAll(".top .tabs button")[1].click()')
   await sleep(300)
+  // Resultado por aba: a imagem gerada na aba Imagem não aparece na aba Vídeo.
+  if (await js('!!document.querySelector(".result img")')) throw new Error('A imagem da aba Imagem apareceu na aba Vídeo.')
   await shot('04-video')
   // Lateral pelo texto do item (pela posição, um item novo no menu trocava as telas sem o teste perceber).
   const nav = text => js(`(() => { const b = [...document.querySelectorAll('.nav-item')].find(b => b.innerText.trim() === ${JSON.stringify(text)}); if (!b) throw new Error('Item da lateral sumiu: ${text}'); b.click() })()`)
@@ -259,6 +292,14 @@ try {
     await sleep(2500)
     console.log('vídeo gerado:', await js('document.querySelector(".error")?.innerText ?? document.querySelector(".caption-meta").innerText'), '| duração do arquivo:', await js('document.querySelector(".result video")?.duration?.toFixed(2)'))
     await shot('23-video-resultado')
+    // E o contrário: o vídeo fica na aba Vídeo; a aba Imagem não mostra vídeo.
+    await js('document.querySelectorAll(".top .tabs button")[0].click()')
+    await sleep(500)
+    if (await js('!!document.querySelector(".result video")')) throw new Error('O vídeo apareceu na aba Imagem.')
+    await js('document.querySelectorAll(".top .tabs button")[1].click()')
+    await sleep(500)
+    if (!(await js('!!document.querySelector(".result video")'))) throw new Error('A aba Vídeo perdeu o vídeo gerado.')
+    console.log('resultado por aba: imagem e vídeo cada um na sua')
   }
   await js('document.querySelectorAll(".top .tabs button")[0].click()')
   await sleep(400)
@@ -314,7 +355,7 @@ try {
   await js('document.querySelectorAll(".top .tabs button")[2].click()')
   await waitFor('nós do editor', 'document.querySelectorAll(".react-flow__node").length >= 7', 60)
   // O editor reabre o último fluxo usado; o teste parte sempre do fluxo padrão.
-  await js('[...document.querySelectorAll(".flow-bar .btn")].find(b => b.innerText.includes("Fluxo padrão")).click()')
+  await js('[...document.querySelectorAll(".flow-bar .btn")].find(b => b.getAttribute("aria-label") === "Fluxo padrão").click()')
   await waitFor('fluxo padrão', 'document.querySelectorAll(".react-flow__node").length === 7', 10)
   // Até 60 s: com a página oculta o navegador desenha devagar (as ligações chegam, só que depois).
   await waitFor('ligações do editor', 'document.querySelectorAll(".react-flow__edge").length >= 9', 60).catch(async err => {
@@ -325,6 +366,24 @@ try {
   console.log('visibilidade da página até aqui (segundos, estado):', await js('JSON.stringify(window.__vis)'))
   console.log('fluxo:', await js('document.querySelectorAll(".react-flow__node").length'), 'nós,', await js('document.querySelectorAll(".react-flow__edge").length'), 'ligações | texto ComfyUI visível:', await js('/comfyui/i.test(document.body.innerText) ? "sim" : "nenhum"'))
   await shot('07-fluxo')
+  // Zoom em %, minimapa e ajustar à tela legível (60% ou mais).
+  const zoomText = await js('document.querySelector(".flow-zoom-value")?.innerText ?? "faltou"')
+  console.log('zoom:', zoomText, '| minimapa:', await js('!!document.querySelector(".flow-minimap svg")'))
+  if (!/^\d+%$/.test(zoomText) || parseInt(zoomText) < 60) throw new Error(`Zoom do editor ausente ou ilegível: ${zoomText}`)
+  if (!(await js('!!document.querySelector(".flow-minimap svg")'))) throw new Error('Minimapa do editor sumiu.')
+  // Janela mínima: as barras do editor não se sobrepõem nem saem do editor.
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
+  await sleep(600)
+  const bars = await js(`(() => {
+    const f = document.querySelector('.flow').getBoundingClientRect()
+    const [l, r] = [...document.querySelectorAll('.flow-bar')].map(b => b.getBoundingClientRect())
+    return { cabe: l.left >= f.left && r.right <= f.right && l.right + 8 <= r.left, esquerda: Math.round(l.right), direita: Math.round(r.left) }
+  })()`)
+  console.log('barra do editor na janela mínima:', JSON.stringify(bars))
+  await shot('41-editor-janela-minima')
+  await cdp('Emulation.clearDeviceMetricsOverride')
+  if (!bars.cabe) throw new Error('A barra do editor transborda na janela mínima.')
+  await sleep(400)
   const overlaps = await js(`(() => {
     const r = [...document.querySelectorAll('.react-flow__node')].map(n => n.getBoundingClientRect())
     let hits = 0
@@ -338,7 +397,7 @@ try {
 
   // Busca de nós: abre, filtra, adiciona e confere que o nó entrou no canvas.
   const nodesBefore = await js('document.querySelectorAll(".react-flow__node").length')
-  await js('[...document.querySelectorAll(".flow-bar .btn")].find(b => b.innerText.includes("Adicionar")).click()')
+  await js('[...document.querySelectorAll(".flow-bar .btn")].find(b => b.getAttribute("aria-label") === "Adicionar nó").click()')
   await waitFor('busca de nós aberta', '!!document.querySelector(".palette input")', 5)
   await js(`(() => {
     const i = document.querySelector('.palette input')
@@ -365,6 +424,10 @@ try {
   await sleep(1200)
   console.log('fluxo executado:', await lastRun())
   await shot('12-fluxo-resultado')
+  // Fila: o item diz o começo do texto (não "Sem título") e mostra a miniatura do resultado.
+  const queued = await js('(() => { const l = [...document.querySelectorAll(".flow-queue li")].pop(); return { nome: l.querySelector(".flow-queue-name").innerText, miniatura: !!l.querySelector(".flow-queue-thumb img") } })()')
+  console.log('item da fila:', JSON.stringify(queued))
+  if (queued.nome === 'Sem título' || !queued.miniatura) throw new Error('A fila do editor deveria mostrar o começo do texto e a miniatura.')
 
   // Editor essencial, com teclado e mouse de verdade.
   const CTRL = 2

@@ -618,7 +618,9 @@ h2 {
   font-size: 12.5px;
 }
 .caption-meta {
-  margin-right: 8px;
+  /* Ficha técnica numa linha; as ações embaixo, numa linha só. */
+  flex-basis: 100%;
+  text-align: center;
   white-space: nowrap;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
@@ -646,6 +648,62 @@ h2 {
   font-size: 13px;
   overflow-wrap: anywhere;
   user-select: text;
+}
+/* Cancelado pelo usuário: informa sem alarmar. */
+.error.neutral {
+  inset: auto auto 16px 50%;
+  translate: -50% 0;
+  background: var(--s2);
+  box-shadow: var(--slab-shadow);
+  color: var(--text-2);
+}
+
+/* Ações do resultado: 3 à vista, o resto no menu "Mais". */
+.btn.icon-only {
+  padding-inline: 8px;
+}
+.menu {
+  inset: auto;
+  position-area: top span-left;
+  margin: 0 0 8px;
+  min-width: 200px;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--r-m);
+  background: var(--s2);
+  box-shadow: var(--raised-shadow), 0 18px 40px rgb(0 0 0 / 0.7);
+  color: var(--text);
+}
+.menu:popover-open {
+  display: grid;
+}
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-s);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+.menu button:hover:not(:disabled),
+.menu button:focus-visible {
+  background: var(--s3);
+  color: var(--text);
+}
+.menu button.danger {
+  color: var(--danger);
+}
+.menu button:disabled {
+  opacity: 0.45;
+}
+.confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
 }
 
 /* Compositor */
@@ -1153,7 +1211,8 @@ h2 {
 }
 .model-card small {
   font-size: 12px;
-  color: var(--text-3);
+  /* Sobre a peça clara, o cinza mais fraco fica abaixo de 4,5:1. */
+  color: var(--text-2);
 }
 .model-card > svg {
   color: var(--text-2);
@@ -1544,7 +1603,7 @@ input[type='range']::-webkit-slider-thumb {
 }
 .ext-title h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: 18px;
 }
 .ext-state {
   color: var(--text-3);

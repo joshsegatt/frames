@@ -52,6 +52,8 @@ const SAMPLER_NAMES: Record<string, string> = {
 // O Electron prefixa os erros do processo principal; o usuário só precisa da mensagem.
 const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 const modelName = (file: string) => file.replace(/\.(safetensors|ckpt)$/i, '').replace(/[_-]+/g, ' ')
+// Mensagem do motor quando o usuário cancela (client.mjs).
+const CANCELED = 'Geração cancelada.'
 const src = (e: Entry) => `frames://output/${encodeURIComponent(e.file)}`
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const gbs = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1).replace('.', ',')} GB`
@@ -156,6 +158,14 @@ const icons = {
     </>
   ),
   check: <path d="m5 10.5 3 3 7-7" />,
+  more: (
+    <>
+      <circle cx="5" cy="10" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="10" cy="10" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="10" r="1.2" fill="currentColor" stroke="none" />
+    </>
+  ),
+  trash: <path d="M4 6h12M8 6V4.5h4V6M5.5 6l.8 10a1 1 0 0 0 1 .9h5.4a1 1 0 0 0 1-.9l.8-10M8.5 9v5M11.5 9v5" />,
   download: <path d="M10 3.5v9M6 9l4 4 4-4M4 16.5h12" />,
   puzzle: <path d="M8 3.5a1.5 1.5 0 0 1 3 0V5h3.5a1 1 0 0 1 1 1v3.5H14a1.5 1.5 0 0 0 0 3h1.5V16a1 1 0 0 1-1 1H11v-1.5a1.5 1.5 0 0 0-3 0V17H4.5a1 1 0 0 1-1-1v-3.5H5a1.5 1.5 0 0 0 0-3H3.5V6a1 1 0 0 1 1-1H8z" />,
   settings: (
@@ -205,8 +215,12 @@ export function App() {
   const [elapsed, setElapsed] = useState(0)
   const [error, setError] = useState('')
   const [history, setHistory] = useState<Entry[]>([])
-  const [current, setCurrent] = useState<Entry | null>(null)
+  // Resultado na tela, um por aba: a imagem não aparece na aba Vídeo nem o vídeo na aba Imagem.
+  const [shown, setShown] = useState<{ image: Entry | null; video: Entry | null }>({ image: null, video: null })
+  const show = (e: Entry) => setShown(s => ({ ...s, [e.kind === 'video' ? 'video' : 'image']: e }))
   const [copied, setCopied] = useState(false)
+  // Excluir pede confirmação no próprio rodapé do resultado.
+  const [confirmTrash, setConfirmTrash] = useState(false)
   // Fluxo pronto escolhido na galeria, entregue ao editor ao abrir a aba Fluxo.
   const [incoming, setIncoming] = useState<{ key: number; name: string; json: unknown } | null>(null)
 
@@ -233,7 +247,16 @@ export function App() {
   const [appImages, setAppImages] = useState<Record<string, { url: string; bytes: Uint8Array | null; name: string }>>({})
   const [appFormat, setAppFormat] = useState('1:1')
   const [appSeconds, setAppSeconds] = useState(3)
+  // "Cancelado." é só um aviso: some sozinho para não ficar sobre o resultado.
+  useEffect(() => {
+    if (error !== CANCELED) return
+    const t = setTimeout(() => setError(e => (e === CANCELED ? '' : e)), 4000)
+    return () => clearTimeout(t)
+  }, [error])
   const isVideo = view === 'video'
+  const current = isVideo ? shown.video : shown.image
+  // Trocou o resultado na tela: a confirmação de excluir era do anterior.
+  useEffect(() => setConfirmTrash(false), [current?.file])
   const appActive = !!app && view === app.app
   const showPanel = view === 'image' || (isVideo && (appActive || !!videoStatus?.ready))
 
@@ -376,7 +399,7 @@ export function App() {
             : Object.fromEntries(Object.entries(appImages).map(([k, v]) => [k, v.bytes ? { bytes: v.bytes } : { name: v.name }]))
         const entries = await window.api.runApp(request.template, { ...request, images, params: { kind: 'app', request, ui } })
         setHistory(list => [...entries, ...list.filter(e => !entries.some(n => n.file === e.file))])
-        transition(() => setCurrent(entries[0]))
+        transition(() => show(entries[0]))
         return
       }
       if (saved ? saved.kind === 'video' : isVideo) {
@@ -391,7 +414,7 @@ export function App() {
           params: { kind: 'video', request, ui },
         })
         setHistory(list => [entry, ...list.filter(e => e.file !== entry.file)])
-        transition(() => setCurrent(entry))
+        transition(() => show(entry))
         return
       }
       const request: Omit<GenerateParams, 'params' | 'image' | 'imageName'> =
@@ -421,7 +444,7 @@ export function App() {
         params: { kind: 'image', request, ui },
       })
       setHistory(list => [...entries, ...list.filter(e => !entries.some(n => n.file === e.file))])
-      transition(() => setCurrent(entries[0]))
+      transition(() => show(entries[0]))
     } catch (err) {
       setError(message(err))
     } finally {
@@ -507,7 +530,23 @@ export function App() {
   async function toggleFav(entry: Entry) {
     const list = await window.api.favorite(entry.file, !entry.fav)
     setHistory(list)
-    setCurrent(c => (c && c.file === entry.file ? { ...c, fav: !entry.fav } : c))
+    const flip = (c: Entry | null) => (c && c.file === entry.file ? { ...c, fav: !entry.fav } : c)
+    setShown(s => ({ image: flip(s.image), video: flip(s.video) }))
+  }
+
+  // Manda o resultado para a Lixeira do Windows (dá para recuperar de lá) e tira do histórico.
+  async function trash(entry: Entry) {
+    setConfirmTrash(false)
+    // Tira da tela antes: um vídeo tocando segura o arquivo e o Windows recusaria mandar para a Lixeira.
+    const before = shown
+    const drop = (c: Entry | null) => (c?.file === entry.file ? null : c)
+    setShown(s => ({ image: drop(s.image), video: drop(s.video) }))
+    try {
+      setHistory(await window.api.trash(entry.file))
+    } catch (err) {
+      setShown(before)
+      setError(message(err))
+    }
   }
 
   // Abre um fluxo pronto no modo simples (aba Imagem ou Vídeo). Com request: volta as configurações de um resultado.
@@ -591,8 +630,8 @@ export function App() {
   const fitOf = (bytes: number) => (boot ? fitOf_(bytes, boot.vramGb, boot.ramGb) : null)
 
   const open = (entry: Entry) => {
-    setCurrent(entry)
-    go('image')
+    show(entry)
+    go(entry.kind === 'video' ? 'video' : 'image')
   }
 
   const favorites = history.filter(e => e.fav)
@@ -659,7 +698,7 @@ export function App() {
             'Início',
             icons.home,
             () => {
-              transition(() => setCurrent(null))
+              transition(() => setShown({ image: null, video: null }))
               closeApp()
               go('image')
             },
@@ -732,7 +771,7 @@ export function App() {
           />
         ) : view === 'templates' ? (
           <Templates boot={boot} onUse={openApp} onNodes={openTemplate} />
-        ) : isVideo && !appActive && !videoStatus?.ready ? (
+        ) : isVideo && !appActive && !videoStatus?.ready && !shown.video ? (
           <div className="notice art">
             <Galaxy />
             {!videoStatus ? (
@@ -867,32 +906,66 @@ export function App() {
                       {current.kind === 'video' && current.duration ? ` · ${current.duration}s de vídeo` : ''}
                       {current.steps ? ` · ${current.steps} passos` : ''} · seed {current.seed} · {current.seconds}s
                     </span>
-                    <button className="btn small" aria-pressed={!!current.fav} onClick={() => toggleFav(current)}>
-                      <Icon size={15}>{icons.star}</Icon>
-                      {current.fav ? 'Favorita' : 'Favoritar'}
-                    </button>
-                    <button className="btn small" onClick={() => useSettings(current)} title="Devolve à tela todas as configurações deste resultado">
-                      <Icon size={15}>{icons.seed}</Icon>
-                      Usar configurações
-                    </button>
-                    <button className="btn small" onClick={() => generate(current)} disabled={!current.params || busy} title={current.params ? 'Gera de novo com tudo igual e seed nova' : 'Resultado antigo: sem configurações guardadas'}>
-                      <Icon size={15}>{icons.dice}</Icon>
-                      Variação
-                    </button>
-                    <button className="btn small" onClick={() => openInFlow(current)} disabled={busy}>
-                      <Icon size={15}>{icons.flow}</Icon>
-                      Abrir no Fluxo
-                    </button>
-                    {current.kind !== 'video' && (
-                      <button className="btn small" onClick={() => copy(current.file)}>
-                        <Icon size={15}>{copied ? icons.check : icons.copy}</Icon>
-                        {copied ? 'Imagem copiada' : 'Copiar imagem'}
-                      </button>
+                    {confirmTrash ? (
+                      <span className="confirm" role="group" aria-label="Confirmar exclusão">
+                        Mandar para a Lixeira? Dá para recuperar de lá.
+                        <button className="btn small" onClick={() => setConfirmTrash(false)} autoFocus>
+                          Cancelar
+                        </button>
+                        <button className="btn small primary" onClick={() => trash(current)}>
+                          Excluir
+                        </button>
+                      </span>
+                    ) : (
+                      <>
+                        <button className="btn small" onClick={() => generate(current)} disabled={!current.params || busy} title={current.params ? 'Gera de novo com tudo igual e seed nova' : 'Resultado antigo: sem configurações guardadas'}>
+                          <Icon size={15}>{icons.dice}</Icon>
+                          Variação
+                        </button>
+                        <button className="btn small" aria-pressed={!!current.fav} onClick={() => toggleFav(current)}>
+                          <Icon size={15}>{icons.star}</Icon>
+                          {current.fav ? 'Favorita' : 'Favoritar'}
+                        </button>
+                        {current.kind !== 'video' ? (
+                          <button className="btn small" onClick={() => copy(current.file)}>
+                            <Icon size={15}>{copied ? icons.check : icons.copy}</Icon>
+                            {copied ? 'Imagem copiada' : 'Copiar imagem'}
+                          </button>
+                        ) : (
+                          <button className="btn small" onClick={() => window.api.reveal(current.file)}>
+                            <Icon size={15}>{icons.folder}</Icon>
+                            Mostrar na pasta
+                          </button>
+                        )}
+                        <button className="btn small icon-only" popoverTarget="result-more" aria-label="Mais ações" title="Mais ações">
+                          <Icon size={15}>{icons.more}</Icon>
+                        </button>
+                        {/* Menu nativo (popover): fecha com Esc ou clique fora; cada item fecha o menu ao agir. */}
+                        <div className="menu" id="result-more" popover="auto">
+                          {[
+                            { label: 'Usar configurações', icon: icons.seed, act: () => useSettings(current) },
+                            { label: 'Abrir no Fluxo', icon: icons.flow, act: () => openInFlow(current), off: busy },
+                            current.kind !== 'video' && { label: 'Mostrar na pasta', icon: icons.folder, act: () => window.api.reveal(current.file) },
+                            { label: 'Excluir', icon: icons.trash, act: () => (setError(''), setConfirmTrash(true)), off: busy, danger: true },
+                          ]
+                            .filter(i => !!i)
+                            .map(i => (
+                              <button
+                                key={i.label}
+                                className={i.danger ? 'danger' : undefined}
+                                disabled={i.off}
+                                onClick={e => {
+                                  ;(e.currentTarget.parentElement as HTMLElement).hidePopover()
+                                  i.act()
+                                }}
+                              >
+                                <Icon size={15}>{i.icon}</Icon>
+                                {i.label}
+                              </button>
+                            ))}
+                        </div>
+                      </>
                     )}
-                    <button className="btn small" onClick={() => window.api.reveal(current.file)}>
-                      <Icon size={15}>{icons.folder}</Icon>
-                      Mostrar na pasta
-                    </button>
                   </figcaption>
                 </figure>
               ) : (
@@ -903,8 +976,9 @@ export function App() {
                 </div>
               )}
               {error && !busy && (
-                <p className="error" role="alert">
-                  {error}
+                // Cancelar foi escolha do usuário: aviso neutro, não erro.
+                <p className={error === CANCELED ? 'error neutral' : 'error'} role={error === CANCELED ? 'status' : 'alert'}>
+                  {error === CANCELED ? 'Cancelado.' : error}
                 </p>
               )}
             </section>
@@ -970,7 +1044,7 @@ export function App() {
                 <ul className="grid">
                   {history.slice(0, 8).map(e => (
                     <li key={e.file}>
-                      <button aria-pressed={current?.file === e.file} onClick={() => transition(() => setCurrent(e))} disabled={busy} title={e.prompt}>
+                      <button aria-pressed={current?.file === e.file} onClick={() => transition(() => open(e))} disabled={busy} title={e.prompt}>
                         <Thumb e={e} />
                       </button>
                     </li>
