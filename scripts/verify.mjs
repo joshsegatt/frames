@@ -117,6 +117,10 @@ try {
   await js('[...document.querySelectorAll(".result .confirm .btn")].find(b => b.innerText === "Excluir").click()')
   await waitFor('resultado excluído', '!document.querySelector(".result")', 10)
   const outFile = path.join(enginePaths(framesHome()).data, 'output', trashed)
+  // O resultado sai da tela antes (vídeo tocando segura o arquivo); a Lixeira termina logo depois.
+  for (let i = 0; i < 40 && existsSync(outFile); i++) await sleep(250)
+  const trashError = await js('document.querySelector(".error:not(.neutral)")?.innerText ?? ""')
+  if (trashError) throw new Error('Excluir deu erro: ' + trashError)
   console.log('excluir:', trashed, existsSync(outFile) ? 'AINDA NO DISCO' : 'foi para a Lixeira')
   if (existsSync(outFile)) throw new Error('Excluir não tirou o arquivo da pasta de saída.')
 

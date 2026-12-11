@@ -255,6 +255,8 @@ export function App() {
   }, [error])
   const isVideo = view === 'video'
   const current = isVideo ? shown.video : shown.image
+  // Trocou o resultado na tela: a confirmação de excluir era do anterior.
+  useEffect(() => setConfirmTrash(false), [current?.file])
   const appActive = !!app && view === app.app
   const showPanel = view === 'image' || (isVideo && (appActive || !!videoStatus?.ready))
 
@@ -535,11 +537,14 @@ export function App() {
   // Manda o resultado para a Lixeira do Windows (dá para recuperar de lá) e tira do histórico.
   async function trash(entry: Entry) {
     setConfirmTrash(false)
+    // Tira da tela antes: um vídeo tocando segura o arquivo e o Windows recusaria mandar para a Lixeira.
+    const before = shown
+    const drop = (c: Entry | null) => (c?.file === entry.file ? null : c)
+    setShown(s => ({ image: drop(s.image), video: drop(s.video) }))
     try {
       setHistory(await window.api.trash(entry.file))
-      const drop = (c: Entry | null) => (c?.file === entry.file ? null : c)
-      setShown(s => ({ image: drop(s.image), video: drop(s.video) }))
     } catch (err) {
+      setShown(before)
       setError(message(err))
     }
   }
@@ -766,7 +771,7 @@ export function App() {
           />
         ) : view === 'templates' ? (
           <Templates boot={boot} onUse={openApp} onNodes={openTemplate} />
-        ) : isVideo && !appActive && !videoStatus?.ready ? (
+        ) : isVideo && !appActive && !videoStatus?.ready && !shown.video ? (
           <div className="notice art">
             <Galaxy />
             {!videoStatus ? (
@@ -936,7 +941,7 @@ export function App() {
                           <Icon size={15}>{icons.more}</Icon>
                         </button>
                         {/* Menu nativo (popover): fecha com Esc ou clique fora; cada item fecha o menu ao agir. */}
-                        <div className="menu" id="result-more" popover="auto" role="menu">
+                        <div className="menu" id="result-more" popover="auto">
                           {[
                             { label: 'Usar configurações', icon: icons.seed, act: () => useSettings(current) },
                             { label: 'Abrir no Fluxo', icon: icons.flow, act: () => openInFlow(current), off: busy },
@@ -947,7 +952,6 @@ export function App() {
                             .map(i => (
                               <button
                                 key={i.label}
-                                role="menuitem"
                                 className={i.danger ? 'danger' : undefined}
                                 disabled={i.off}
                                 onClick={e => {

@@ -892,7 +892,8 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
       const byNode: Record<string, string[]> = {}
       for (const r of res.results) (byNode[r.node === UNTIL ? target! : r.node] ??= []).push(r.src)
       if (here) patchNodes(n => (n.id in request || byNode[n.id] ? { status: n.id in request ? 'done' : n.data.status, images: byNode[n.id] ?? n.data.images } : null))
-      const thumb = res.results.find(r => !/\.(mp4|webm|mov|mkv)(\?|$)/i.test(r.src))?.src
+      // Só imagem vira miniatura (prévias chegam como data:image; áudio, 3D e vídeo ficam sem).
+      const thumb = res.results.find(r => /^data:image\/|\.(png|jpe?g|webp|gif)$/i.test(r.src))?.src
       finish({ state: 'done', thumb, text: `Pronto em ${res.seconds}s${res.saved.length ? ` · ${res.saved.length} no histórico` : ''}` })
       if (res.saved.length) onSaved(res.saved)
     } catch (err) {
