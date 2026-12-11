@@ -64,7 +64,13 @@ export async function startEngine({ home = framesHome(), log = console.log, extr
       for (const line of String(chunk).split(/[\r\n]+/)) if (line.trim()) log(line)
     })
   }
-  child.on('exit', () => (exited = true))
+  // Fechar o Frames fecha o motor; o aviso sai quando o motor fecha antes (troca de modo), para não acumular.
+  const onAppExit = () => void (exited || child.kill())
+  process.once('exit', onAppExit)
+  child.on('exit', () => {
+    exited = true
+    process.off('exit', onAppExit)
+  })
   // Espera o processo sair: só então a memória da placa fica livre para um motor novo.
   /** @returns {Promise<void>} */
   const stop = () =>
@@ -73,7 +79,6 @@ export async function startEngine({ home = framesHome(), log = console.log, extr
       child.once('exit', () => resolve())
       child.kill()
     })
-  process.once('exit', () => void stop())
 
   // Primeira subida importa o PyTorch e pode levar minutos em disco frio.
   const deadline = Date.now() + 5 * 60_000

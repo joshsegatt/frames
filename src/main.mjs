@@ -198,15 +198,26 @@ const queuedAs = origin => (/** @type {string} */ id) => jobs.set(origin, id)
 handle('frames:set-memory', async (_e, setting) => {
   if (!MEMORY.includes(setting)) throw new Error('Modo de memória inválido.')
   if (jobs.size) throw new Error('Espere a geração terminar para trocar o modo.')
+  const restart = async () => {
+    await booting?.catch(() => {})
+    const old = engine
+    engine = undefined
+    booting = undefined
+    catalog = undefined
+    templates = undefined
+    await old?.stop()
+    return boot()
+  }
+  const before = readSettings().memory
   writeSettings({ ...readSettings(), memory: setting })
-  await booting?.catch(() => {})
-  const old = engine
-  engine = undefined
-  booting = undefined
-  catalog = undefined
-  templates = undefined
-  await old?.stop()
-  return boot()
+  try {
+    return await restart()
+  } catch (err) {
+    // O motor não ligou no modo novo: volta ao anterior, para não ficar preso nele (nem na próxima abertura).
+    writeSettings({ ...readSettings(), memory: before })
+    await restart()
+    throw new Error(`O motor não ligou nesse modo; voltei para o anterior. ${String(/** @type {Error} */ (err).message).split('\n')[0]}`)
+  }
 })
 
 /** Lado em pixels, múltiplo de 64 (exigência do modelo). @param {number} n */
@@ -224,7 +235,7 @@ async function imageTemplate(name) {
   const t = IMAGE_TEMPLATES.includes(String(name)) ? (await loadTemplates()).find(x => x.name === name) : undefined
   if (!t) throw new Error('Escolha um modelo da lista.')
   const have = await installed(t.models.map(m => m.directory))
-  if (t.models.some(m => !have.get(m.directory)?.has(m.name))) throw new Error(`Baixe o modelo ${t.title} antes de gerar.`)
+  if (t.models.some(m => !have.get(m.directory)?.has(m.name))) throw new Error(`Baixe o modelo ${modelTitle(t.title)} antes de gerar.`)
   return t
 }
 
@@ -280,9 +291,9 @@ handle('frames:generate', async (_e, input) => {
   // Imagem de entrada: nova (bytes) ou a mesma de uma geração anterior (nome na pasta de entrada).
   const reuse = input?.imageName ? path.basename(String(input.imageName)) : null
   if (reuse && !existsSync(path.join(inputDir, reuse))) throw new Error('A imagem de entrada daquela geração não está mais no computador.')
-  const image = input?.image ? await uploadImage(input.image, 'frames_imagem') : reuse
   const strength = Math.min(1, Math.max(0.05, Number(input?.strength) || 0.6))
-  const fit = { prompt, negative, width, height, batch, seed, image, strength }
+  // O pedido é montado antes de enviar a imagem nova: modelo que não aceita imagem recusa sem deixar arquivo para trás.
+  const fit = { prompt, negative, width, height, batch, seed, image: input?.image ? 'frames_pendente.png' : reuse, strength }
 
   const started = Date.now()
   let graph
@@ -290,8 +301,10 @@ handle('frames:generate', async (_e, input) => {
     graph = imagePrompt(readTemplate(template.name), await (catalog ??= fetch(`${engine.url}/object_info`).then(r => r.json())), fit).prompt
   } else {
     graph = txt2img({ ckpt, prompt, negative, width, height, steps, cfg, seed, batch, sampler, scheduler, lora })
-    if (image) adjustImage(graph, parseCatalog(await (catalog ??= fetch(`${engine.url}/object_info`).then(r => r.json()))), fit)
+    if (fit.image) adjustImage(graph, parseCatalog(await (catalog ??= fetch(`${engine.url}/object_info`).then(r => r.json()))), fit)
   }
+  const image = input?.image ? await uploadImage(input.image, 'frames_imagem') : reuse
+  if (input?.image) graph.frames_in.inputs.image = image
   const outputs = await runGraph(
     engine.url,
     graph,

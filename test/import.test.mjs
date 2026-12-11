@@ -141,11 +141,17 @@ test('subgrafo que mostra só parte das entradas: casa pelo nome, não pela posi
           id: 'sub',
           inputs: [{ name: 'latent' }, { name: 'image' }],
           outputs: [{ name: 'IMAGE' }],
-          nodes: [{ id: 5, type: 'PreviewImage', inputs: [{ name: 'images', type: 'IMAGE', link: 20 }] }, { id: 6, type: 'ImageInvert', inputs: [{ name: 'image', type: 'IMAGE', link: 21 }] }],
+          nodes: [
+            { id: 5, type: 'PreviewImage', inputs: [{ name: 'images', type: 'IMAGE', link: 20 }] },
+            { id: 6, type: 'ImageInvert', inputs: [{ name: 'image', type: 'IMAGE', link: 21 }] },
+            { id: 7, type: 'ImageInvert', inputs: [{ name: 'image', type: 'IMAGE', link: 23 }] },
+          ],
           links: [
             { id: 20, origin_id: -10, origin_slot: 1, target_id: 5, target_slot: 0 },
             { id: 21, origin_id: -10, origin_slot: 1, target_id: 6, target_slot: 0 },
             { id: 22, origin_id: 6, origin_slot: 0, target_id: -20, target_slot: 0 },
+            // "latent" (posição 0) não aparece no nó: não pode herdar a ligação de "image", que está na posição 0 de fora.
+            { id: 23, origin_id: -10, origin_slot: 0, target_id: 7, target_slot: 0 },
           ],
         },
       ],

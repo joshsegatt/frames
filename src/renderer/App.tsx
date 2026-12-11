@@ -218,7 +218,7 @@ export function App() {
 
   // Modelos atuais da aba Imagem (fluxos prontos do motor) e a imagem de entrada (imagem para imagem).
   const [imageModels, setImageModels] = useState<ImageModel[]>([])
-  const [modelDl, setModelDl] = useState<Record<string, number>>({})
+  const [modelDl, setModelDl] = useState<Record<string, { pct: number; index: number; count: number }>>({})
   const [inImage, setInImage] = useState<{ url: string; bytes: Uint8Array | null; name: string } | null>(null)
   const [strength, setStrength] = useState(0.6)
   const [memoryBusy, setMemoryBusy] = useState(false)
@@ -283,7 +283,7 @@ export function App() {
         .catch(() => {})
     load()
     return window.api.onDownload(ev => {
-      if ('received' in ev) setModelDl(d => ({ ...d, [ev.template]: ev.total ? Math.floor((ev.received / ev.total) * 100) : 0 }))
+      if ('received' in ev) setModelDl(d => ({ ...d, [ev.template]: { pct: ev.total ? Math.floor((ev.received / ev.total) * 100) : 0, index: ev.index, count: ev.count } }))
       else {
         setModelDl(({ [ev.template]: _, ...rest }) => rest)
         load()
@@ -1052,9 +1052,11 @@ export function App() {
               {tpl && fitOf(tpl.size) && <small className={fitOf(tpl.size)!.level === 'ok' ? undefined : 'warn'}>{fitOf(tpl.size)!.text}.</small>}
               {tpl && tpl.missing > 0 &&
                 (tplName && tplName in modelDl ? (
-                  <div className="dl" role="progressbar" aria-label={`Baixando ${tpl.title}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={modelDl[tplName]}>
-                    <span>Baixando · {modelDl[tplName]}%</span>
-                    <i style={{ width: `${modelDl[tplName]}%` }} />
+                  <div className="dl" role="progressbar" aria-label={`Baixando ${tpl.title}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={modelDl[tplName].pct}>
+                    <span>
+                      Arquivo {modelDl[tplName].index} de {modelDl[tplName].count} · {modelDl[tplName].pct}%
+                    </span>
+                    <i style={{ width: `${modelDl[tplName].pct}%` }} />
                     <button className="btn small" onClick={() => window.api.cancelDownload(tplName)}>Cancelar</button>
                   </div>
                 ) : (
