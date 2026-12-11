@@ -114,7 +114,7 @@ test('modo seguro: sem ligar com as extensões, tenta sem a última e depois sem
     // Motor de mentira: não liga quando B está na lista de liberadas.
     const start = async args => {
       tried.push(args.join(' '))
-      if (args.includes('B')) throw new Error('motor fechou')
+      if (args.includes('B')) throw Object.assign(new Error('motor fechou'), { exited: true })
       return 'ligado'
     }
 
@@ -136,7 +136,15 @@ test('modo seguro: sem ligar com as extensões, tenta sem a última e depois sem
 
     // Motor que não liga nem sem extensões: o erro chega a quem chamou.
     save(both(), 'B')
-    await assert.rejects(startWithExtensions(home, async () => { throw new Error('sem motor') }, () => {}, { list }), /sem motor/)
+    await assert.rejects(startWithExtensions(home, async () => { throw Object.assign(new Error('sem motor'), { exited: true }) }, () => {}, { list }), /sem motor/)
+
+    // Demora (não fechou sozinho): não é culpa de extensão, nada é desligado.
+    save(both(), 'B')
+    tried.length = 0
+    await assert.rejects(startWithExtensions(home, async args => { tried.push(args.join(' ')); throw new Error('O motor não respondeu em 5 minutos') }, () => {}, { list }), /5 minutos/)
+    assert.equal(tried.length, 1, 'uma tentativa só')
+    const kept = JSON.parse(readFileSync(path.join(home, 'data', 'frames-extensions.json'), 'utf8'))
+    assert.equal(kept.installed.B.enabled, true, 'B continua ligada')
   } finally {
     rmSync(home, { recursive: true, force: true })
   }

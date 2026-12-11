@@ -119,7 +119,11 @@ const send = (channel, payload) => {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
 }
 
+// Extensão sendo instalada ou removida: o motor fica desligado até terminar (ninguém liga ele no meio).
+let maintenance = false
+
 function boot() {
+  if (maintenance && !booting) return Promise.reject(new Error('O motor está sendo religado para as extensões. Tente de novo em instantes.'))
   booting ??= (async () => {
     /** @param {string} line */
     const log = line => send('frames:log', line.replace(/comfy[- ]?ui/gi, 'motor'))
@@ -231,8 +235,8 @@ const cancel = async key => {
 }
 
 // Ajustes: modo de memória. O motor só lê as opções ao ligar, então ele é desligado e ligado de novo.
-/** Desliga e liga o motor de novo (ele só lê opções e extensões ao ligar). */
-async function restartEngine() {
+/** Desliga o motor (esperando ele terminar de ligar, se estiver ligando). */
+async function stopEngine() {
   await booting?.catch(() => {})
   const old = engine
   engine = undefined
@@ -240,6 +244,11 @@ async function restartEngine() {
   catalog = undefined
   templates = undefined
   await old?.stop()
+}
+
+/** Desliga e liga o motor de novo (ele só lê opções e extensões ao ligar). */
+async function restartEngine() {
+  await stopEngine()
   return boot()
 }
 
@@ -290,9 +299,17 @@ async function extensionJob(id, work) {
   /** @param {string} line */
   const log = line => send('frames:log', line.replace(/comfy[- ]?ui/gi, 'motor'))
   try {
-    await work(log, step)
+    // Motor desligado durante o trabalho: no Windows, biblioteca nativa carregada por ele fica travada e não pode ser trocada.
+    step('Desligando o motor')
+    await stopEngine()
+    maintenance = true
+    try {
+      await work(log, step)
+    } finally {
+      maintenance = false
+    }
     step('Religando o motor')
-    const info = await restartEngine()
+    const info = await boot()
     return { list: extensionList(), boot: info }
   } finally {
     extensionBusy = false

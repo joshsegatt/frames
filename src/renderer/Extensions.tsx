@@ -14,6 +14,8 @@ export function Extensions({ boot, onBoot, focus, onFocusDone }: Props) {
   const [step, setStep] = useState<{ id: string; step: string } | null>(null)
   const [confirm, setConfirm] = useState<{ id: string; action: 'install' | 'remove' } | null>(null)
   const [error, setError] = useState('')
+  // Ocupado desde o clique (o primeiro aviso de etapa do processo principal demora um pouco a chegar).
+  const [pending, setPending] = useState(false)
 
   useEffect(() => {
     window.api.extensions().then(setList).catch(err => setError(message(err)))
@@ -32,6 +34,7 @@ export function Extensions({ boot, onBoot, focus, onFocusDone }: Props) {
   const act = async (run: () => Promise<{ list: ExtensionInfo[]; boot: BootInfo }>) => {
     setConfirm(null)
     setError('')
+    setPending(true)
     try {
       const r = await run()
       setList(r.list)
@@ -39,11 +42,13 @@ export function Extensions({ boot, onBoot, focus, onFocusDone }: Props) {
     } catch (err) {
       setError(message(err))
       window.api.extensions().then(setList).catch(() => {})
+    } finally {
+      setPending(false)
     }
   }
 
   const titles = (ids: string[]) => ids.map(id => list?.find(e => e.id === id)?.title ?? id).join(', ')
-  const busy = !!step
+  const busy = !!step || pending
 
   return (
     <section className="page extensions">

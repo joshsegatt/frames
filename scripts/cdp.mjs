@@ -55,8 +55,9 @@ export async function launch() {
   const app = spawn(/** @type {any} */ (electron), [`--remote-debugging-port=${PORT}`, ...FLAGS, '.'], { stdio: 'ignore' })
   // Tela apagada por inatividade (comum durante os minutos de geração de vídeo) deixa a página oculta e pausa o desenho,
   // e a flag acima não cobre isso. Enquanto o teste roda, pede ao Windows para manter a tela ligada.
-  // Script em base64 (-EncodedCommand): sem briga de aspas entre JS, PowerShell e C#.
-  const keepAwake = `Add-Type -Name P -Namespace W -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [W.P]::SetThreadExecutionState([uint32]2147483651) | Out-Null; Start-Sleep -Seconds 86400`
+  // Script em base64 (-EncodedCommand): sem briga de aspas entre JS, PowerShell e C#. Sai junto com este processo,
+  // mesmo se o teste for cancelado no meio (Wait-Process no Node), para a tela não ficar presa ligada.
+  const keepAwake = `Add-Type -Name P -Namespace W -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [W.P]::SetThreadExecutionState([uint32]2147483651) | Out-Null; Wait-Process -Id ${process.pid}`
   const awake =
     process.platform === 'win32'
       ? spawn('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(keepAwake, 'utf16le').toString('base64')], { stdio: 'ignore', windowsHide: true })

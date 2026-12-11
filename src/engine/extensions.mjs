@@ -135,7 +135,8 @@ export async function startWithExtensions(home, start, log, { list = EXTENSIONS 
       for (const id of skip) setExtensionEnabled(home, id, false)
       return { engine, args: ext.args, off: skip, refused: ext.refused }
     } catch (err) {
-      if (i === tries.length - 1) throw err
+      // Só o motor fechando sozinho pode ser culpa de extensão; demora (disco frio) não desliga nada.
+      if (i === tries.length - 1 || !(/** @type {any} */ (err)?.exited)) throw err
       log('O motor não ligou com as extensões ligadas; tentando de novo sem elas.')
     }
   }
@@ -239,6 +240,7 @@ export async function installExtension(home, id, { log, step, hosts = [HOST], fe
   rmSync(unpack, { recursive: true, force: true })
   mkdirSync(unpack, { recursive: true })
   const dest = path.join(nodes, ext.id)
+  let placed = false // a pasta nova já está no lugar (só então desfazer apaga a pasta)
   try {
     const res = await fetchImpl(url, { redirect: 'follow' })
     if (!res.ok || !res.body) throw new Error(`O GitHub respondeu ${res.status}.`)
@@ -252,14 +254,15 @@ export async function installExtension(home, id, { log, step, hosts = [HOST], fe
     const reqs = requirementsOf(src)
 
     mkdirSync(nodes, { recursive: true })
-    rmSync(dest, { recursive: true, force: true })
+    rmSync(dest, { recursive: true, force: true }) // pasta antiga fora do estado: dá lugar à versão revisada
     renameSync(src, dest)
+    placed = true
 
     step('Instalando bibliotecas')
     await tools.install(reqs, protectedPins(before))
   } catch (err) {
-    // Volta ao estado de antes: sem a pasta e com as bibliotecas exatamente como estavam.
-    rmSync(dest, { recursive: true, force: true })
+    // Volta ao estado de antes: sem a pasta nova e com as bibliotecas exatamente como estavam.
+    if (placed) rmSync(dest, { recursive: true, force: true })
     if ((await tools.freeze().catch(() => before)) !== before) await tools.restore(before).catch(() => {})
     throw err
   } finally {
