@@ -51,6 +51,21 @@ const SAMPLER_NAMES: Record<string, string> = {
 
 // O Electron prefixa os erros do processo principal; o usuário só precisa da mensagem.
 const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+// Mesmo corte do styles.css: abaixo dele a lateral vira ícones e o painel desce para baixo do campo de texto.
+const NARROW = '(max-width: 999px)'
+function useNarrow() {
+  const [narrow, setNarrow] = useState(() => matchMedia(NARROW).matches)
+  useEffect(() => {
+    const m = matchMedia(NARROW)
+    const on = () => setNarrow(m.matches)
+    m.addEventListener('change', on)
+    return () => m.removeEventListener('change', on)
+  }, [])
+  return narrow
+}
+
+// Nome do modelo para gente: arquivo vira nome legível; fluxo pronto já vem com o título.
+const modelLabel = (m: string) => (/\.(safetensors|ckpt|gguf)$/i.test(m) ? modelName(m) : m)
 const modelName = (file: string) => file.replace(/\.(safetensors|ckpt)$/i, '').replace(/[_-]+/g, ' ')
 // Mensagem do motor quando o usuário cancela (client.mjs).
 const CANCELED = 'Geração cancelada.'
@@ -254,11 +269,16 @@ export function App() {
     return () => clearTimeout(t)
   }, [error])
   const isVideo = view === 'video'
-  const current = isVideo ? shown.video : shown.image
+  const appActive = !!app && view === app.app
+  // Sem resultado escolhido, a tela mostra o último desta aba (o título grande fica só para quem ainda não gerou nada).
+  // No modo simples recém-aberto, nada: o palco mostra a capa do fluxo.
+  const current = (isVideo ? shown.video : shown.image) ?? (appActive ? null : (history.find(e => (e.kind === 'video') === isVideo) ?? null))
   // Trocou o resultado na tela: a confirmação de excluir era do anterior.
   useEffect(() => setConfirmTrash(false), [current?.file])
-  const appActive = !!app && view === app.app
+  const narrow = useNarrow()
   const showPanel = view === 'image' || (isVideo && (appActive || !!videoStatus?.ready))
+  // Janela estreita: o painel entra na área principal, embaixo do campo de texto, e a lateral fica só com ícones.
+  const panelBeside = showPanel && !narrow
 
   const start = () => {
     setBootError('')
@@ -566,6 +586,8 @@ export function App() {
       setNegative(request?.negative ?? String(value('negative') ?? ''))
       setStyle('')
       setError('')
+      // Palco com a capa do fluxo, não com o resultado de outro modelo.
+      setShown(s => ({ ...s, [info.app]: null }))
       go(info.app)
     } catch (err) {
       setError(message(err))
@@ -644,419 +666,10 @@ export function App() {
   const homeActive = view === 'image' || view === 'video' || view === 'flow'
   const tabIndex = ['image', 'video', 'flow'].indexOf(view)
 
-  const nav = (key: View, label: string, icon: ReactNode, onClick = () => go(key), active = view === key) => (
-    <button className="nav-item" aria-current={active ? 'page' : undefined} onClick={onClick}>
-      <Icon>{icon}</Icon>
-      {label}
-    </button>
-  )
-
-  const gallery = (list: Entry[], empty: string) =>
-    list.length ? (
-      <ul className="tiles">
-        {list.map(e => (
-          <li key={e.file}>
-            <button onClick={() => open(e)}>
-              <Thumb e={e} style={{ aspectRatio: `${e.width} / ${e.height}` }} />
-              <span>{e.prompt}</span>
-              <small>
-                {e.width}×{e.height}{e.steps ? ` · ${e.steps} passos` : ''} · seed {e.seed} · {e.seconds}s
-              </small>
-            </button>
-          </li>
-        ))}
-      </ul>
-    ) : (
-      <div className="empty">
-        <Galaxy />
-        <p>{empty}</p>
-      </div>
-    )
-
-  return (
-    <div className="app" data-view={view} data-panel={showPanel || undefined}>
-      <aside className="side">
-        <div className="brand">
-          {/* Marca oficial (brand/frames-mark.svg). */}
-          <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="frames-rim" x1="8" y1="22" x2="42" y2="56" gradientUnits="userSpaceOnUse">
-                <stop offset="0" stopColor="#ffb47a" />
-                <stop offset="0.55" stopColor="#ff6a1a" />
-                <stop offset="1" stopColor="#e0480a" />
-              </linearGradient>
-            </defs>
-            <rect x="23" y="7" width="34" height="34" rx="8.5" stroke="#fff" strokeOpacity=".26" strokeWidth="3.5" />
-            <rect x="15.5" y="14.5" width="34" height="34" rx="8.5" fill="#0e0e11" stroke="#fff" strokeOpacity=".6" strokeWidth="3.5" />
-            <rect x="8" y="22" width="34" height="34" rx="8.5" fill="#0e0e11" stroke="url(#frames-rim)" strokeWidth="4.5" />
-          </svg>
-          Frames
-        </div>
-        <nav aria-label="Seções">
-          {nav(
-            'image',
-            'Início',
-            icons.home,
-            () => {
-              transition(() => setShown({ image: null, video: null }))
-              closeApp()
-              go('image')
-            },
-            homeActive,
-          )}
-          {nav('templates', 'Fluxos prontos', icons.grid)}
-          {nav('history', 'Histórico', icons.history)}
-          {nav('favorites', 'Favoritos', icons.star)}
-          {nav('models', 'Modelos', icons.models)}
-          {nav('extensions', 'Extensões', icons.puzzle)}
-          {nav('settings', 'Ajustes', icons.settings)}
-        </nav>
-
-        {favorites.length > 0 && (
-          <section className="side-list" aria-label="Favoritos recentes">
-            <h2>Favoritos</h2>
-            {favorites.slice(0, 4).map(e => (
-              <button key={e.file} onClick={() => open(e)} title={e.prompt}>
-                <Thumb e={e} />
-                <span>{e.prompt}</span>
-              </button>
-            ))}
-          </section>
-        )}
-
-        {status && (
-          <div className="disk">
-            <span>Espaço livre em {status.disk}</span>
-            <strong>{status.diskFreeGb} GB</strong>
-          </div>
-        )}
-      </aside>
-
-      <header className="top">
-        <div className="tabs slide" role="group" aria-label="Modo" style={{ '--i': tabIndex, '--n': 3 } as CSSProperties} data-none={tabIndex < 0 || undefined}>
-          {(['image', 'video', 'flow'] as const).map(key => (
-            <button key={key} aria-pressed={view === key} onClick={() => go(key)} disabled={key === 'flow' && !boot}>
-              <Icon>{icons[key]}</Icon>
-              {{ image: 'Imagem', video: 'Vídeo', flow: 'Fluxo' }[key]}
-            </button>
-          ))}
-        </div>
-        <span className="reading">
-          <Icon>{icons.queue}</Icon>
-          Fila <b>{status?.queue ?? 0}</b>
-        </span>
-      </header>
-
-      <main className="work">
-        {bootError ? (
-          <div className="notice">
-            <h1>O motor não ligou</h1>
-            <p className="detail">{bootError}</p>
-            <button className="btn" onClick={start}>Tentar de novo</button>
-          </div>
-        ) : !boot ? (
-          <div className="notice art">
-            <Galaxy />
-            <h1>{phase === 'installing' ? 'Instalando o motor' : 'Ligando o motor'}</h1>
-            <p>{phase === 'installing' ? 'Só na primeira vez. São alguns GB de download.' : 'Leva alguns segundos.'}</p>
-            <p className="log">{log}</p>
-          </div>
-        ) : view === 'flow' ? (
-          <FlowEditor
-            models={boot.models}
-            incoming={incoming}
-            onIncomingDone={clearIncoming}
-            onSaved={addSaved}
-            onNeedExtension={needExtension}
-          />
-        ) : view === 'templates' ? (
-          <Templates boot={boot} onUse={openApp} onNodes={openTemplate} />
-        ) : isVideo && !appActive && !videoStatus?.ready && !shown.video ? (
-          <div className="notice art">
-            <Galaxy />
-            {!videoStatus ? (
-              <h1>Verificando o modelo de vídeo</h1>
-            ) : !videoStatus.available ? (
-              <>
-                <h1>Vídeo indisponível</h1>
-                <p>O fluxo de vídeo não veio com o motor instalado.</p>
-              </>
-            ) : (
-              <>
-                <h1>Baixe o modelo de vídeo</h1>
-                <p>
-                  O Frames gera vídeo com o Wan 2.2 5B: texto para vídeo e imagem para vídeo, no seu computador. É um download único de {gbs(videoStatus.size)}.
-                </p>
-                {videoDl ? (
-                  <div className="dl" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={videoDl.pct}>
-                    <span>
-                      Baixando arquivo {videoDl.index} de {videoDl.count} · {videoDl.pct}%
-                    </span>
-                    <i style={{ width: `${videoDl.pct}%` }} />
-                    <button className="btn small" onClick={() => window.api.cancelDownload(VIDEO_TEMPLATE)}>Cancelar</button>
-                  </div>
-                ) : (
-                  <button className="btn primary" onClick={() => window.api.download(VIDEO_TEMPLATE).catch(err => setError(message(err)))}>
-                    Baixar Wan 2.2 5B
-                  </button>
-                )}
-                <p className="log">Arquivos que faltam: {videoStatus.missing.join(', ')}</p>
-              </>
-            )}
-          </div>
-        ) : view === 'history' ? (
-          <section className="page">
-            <header>
-              <h1>Histórico</h1>
-              <span>{count(history.length, 'imagem', 'imagens')}</span>
-            </header>
-            {gallery(history, 'Nada gerado ainda. As imagens que você criar aparecem aqui.')}
-          </section>
-        ) : view === 'favorites' ? (
-          <section className="page">
-            <header>
-              <h1>Favoritos</h1>
-              <span>{count(favorites.length, 'imagem', 'imagens')}</span>
-            </header>
-            {gallery(favorites, 'Marque uma imagem com a estrela e ela fica guardada aqui.')}
-          </section>
-        ) : view === 'extensions' ? (
-          <Extensions boot={boot} onBoot={setBoot} focus={extFocus} onFocusDone={() => setExtFocus(null)} />
-        ) : view === 'settings' ? (
-          <section className="page settings">
-            <header>
-              <h1>Ajustes</h1>
-              <span>
-                {boot.gpu} · {boot.vramGb} GB na placa · {boot.ramGb} GB no PC
-              </span>
-            </header>
-            <h2>Memória da placa de vídeo</h2>
-            <div className="modes" role="radiogroup" aria-label="Modo de memória">
-              {MEMORY_MODES.map(m => (
-                <button key={m.key} role="radio" aria-checked={boot.memory.setting === m.key} onClick={() => changeMemory(m.key)} disabled={memoryBusy || busy}>
-                  <b>{m.label}</b>
-                  <small>{m.text}</small>
-                </button>
-              ))}
-            </div>
-            <p className="muted" role="status">
-              {memoryBusy
-                ? 'Ligando o motor de novo no modo escolhido…'
-                : `Em uso agora: ${boot.memory.mode === 'economy' ? 'Economia' : 'Máxima qualidade'}${boot.memory.setting === 'auto' ? `, escolhido pela placa de ${boot.vramGb} GB` : ''}.`}
-            </p>
-            {error && (
-              <p className="error" role="alert">
-                {error}
-              </p>
-            )}
-          </section>
-        ) : view === 'models' ? (
-          <Models
-            boot={boot}
-            imageModels={imageModels}
-            videoStatus={videoStatus}
-            current={model}
-            onBoot={setBoot}
-            onRemoved={f => {
-              // Era o modelo em uso: a aba Imagem passa para o próximo disponível.
-              if (model === f.name || model === f.use) setModel('')
-            }}
-            onUse={use => {
-              setModel(use)
-              closeApp()
-              go('image')
-            }}
-          />
-        ) : (
-          <>
-            <section className="stage" aria-live="polite">
-              {busy ? (
-                <div className="running">
-                  {!preview && <Galaxy />}
-                  {preview && <img className="preview" src={preview} alt="Prévia da geração" />}
-                  <div className="running-info">
-                    <p className="count">
-                      {progress ? (
-                        <>
-                          <b key={progress.done}>{progress.done}</b>
-                          <span> / {progress.total}</span>
-                        </>
-                      ) : (
-                        <span className="loading">Carregando o modelo</span>
-                      )}
-                    </p>
-                    <p>
-                      {progress ? 'passos' : 'A primeira geração demora mais'} · {elapsed}s
-                    </p>
-                  </div>
-                  <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={progress?.total ?? 1} aria-valuenow={progress?.done ?? 0}>
-                    <i style={{ width: `${progress ? (progress.done / progress.total) * 100 : 0}%` }} />
-                  </div>
-                </div>
-              ) : current ? (
-                <figure className="result" key={current.file}>
-                  {current.kind === 'video' ? (
-                    <video src={src(current)} controls autoPlay loop muted playsInline aria-label={current.prompt} />
-                  ) : (
-                    <img src={src(current)} alt={current.prompt} />
-                  )}
-                  <figcaption>
-                    <span className="caption-meta">
-                      {current.width}×{current.height}
-                      {current.kind === 'video' && current.duration ? ` · ${current.duration}s de vídeo` : ''}
-                      {current.steps ? ` · ${current.steps} passos` : ''} · seed {current.seed} · {current.seconds}s
-                    </span>
-                    {confirmTrash ? (
-                      <span className="confirm" role="group" aria-label="Confirmar exclusão">
-                        Mandar para a Lixeira? Dá para recuperar de lá.
-                        <button className="btn small" onClick={() => setConfirmTrash(false)} autoFocus>
-                          Cancelar
-                        </button>
-                        <button className="btn small primary" onClick={() => trash(current)}>
-                          Excluir
-                        </button>
-                      </span>
-                    ) : (
-                      <>
-                        <button className="btn small" onClick={() => generate(current)} disabled={!current.params || busy} title={current.params ? 'Gera de novo com tudo igual e seed nova' : 'Resultado antigo: sem configurações guardadas'}>
-                          <Icon size={15}>{icons.dice}</Icon>
-                          Variação
-                        </button>
-                        <button className="btn small" aria-pressed={!!current.fav} onClick={() => toggleFav(current)}>
-                          <Icon size={15}>{icons.star}</Icon>
-                          {current.fav ? 'Favorita' : 'Favoritar'}
-                        </button>
-                        {current.kind !== 'video' ? (
-                          <button className="btn small" onClick={() => copy(current.file)}>
-                            <Icon size={15}>{copied ? icons.check : icons.copy}</Icon>
-                            {copied ? 'Imagem copiada' : 'Copiar imagem'}
-                          </button>
-                        ) : (
-                          <button className="btn small" onClick={() => window.api.reveal(current.file)}>
-                            <Icon size={15}>{icons.folder}</Icon>
-                            Mostrar na pasta
-                          </button>
-                        )}
-                        <button className="btn small icon-only" popoverTarget="result-more" aria-label="Mais ações" title="Mais ações">
-                          <Icon size={15}>{icons.more}</Icon>
-                        </button>
-                        {/* Menu nativo (popover): fecha com Esc ou clique fora; cada item fecha o menu ao agir. */}
-                        <div className="menu" id="result-more" popover="auto">
-                          {[
-                            { label: 'Usar configurações', icon: icons.seed, act: () => useSettings(current) },
-                            { label: 'Abrir no Fluxo', icon: icons.flow, act: () => openInFlow(current), off: busy },
-                            current.kind !== 'video' && { label: 'Mostrar na pasta', icon: icons.folder, act: () => window.api.reveal(current.file) },
-                            { label: 'Excluir', icon: icons.trash, act: () => (setError(''), setConfirmTrash(true)), off: busy, danger: true },
-                          ]
-                            .filter(i => !!i)
-                            .map(i => (
-                              <button
-                                key={i.label}
-                                className={i.danger ? 'danger' : undefined}
-                                disabled={i.off}
-                                onClick={e => {
-                                  ;(e.currentTarget.parentElement as HTMLElement).hidePopover()
-                                  i.act()
-                                }}
-                              >
-                                <Icon size={15}>{i.icon}</Icon>
-                                {i.label}
-                              </button>
-                            ))}
-                        </div>
-                      </>
-                    )}
-                  </figcaption>
-                </figure>
-              ) : (
-                <div className="hero">
-                  <img src={heroArt} alt="" />
-                  <h1>{isVideo ? 'Crie vídeos com IA, no seu computador.' : 'Crie imagens com IA, no seu computador.'}</h1>
-                  <p>{isVideo ? 'Descreva a cena e o movimento. Uma imagem inicial no painel vira o primeiro quadro.' : 'Simples para começar. Para montar seu próprio fluxo de nós, use a aba Fluxo.'}</p>
-                </div>
-              )}
-              {error && !busy && (
-                // Cancelar foi escolha do usuário: aviso neutro, não erro.
-                <p className={error === CANCELED ? 'error neutral' : 'error'} role={error === CANCELED ? 'status' : 'alert'}>
-                  {error === CANCELED ? 'Cancelado.' : error}
-                </p>
-              )}
-            </section>
-
-            <div className="composer">
-              <textarea
-                value={prompt}
-                onChange={e => setPrompt(e.target.value)}
-                onKeyDown={onPromptKey}
-                placeholder={isVideo ? 'Describe the scene and camera motion in English: a fox running through snow, slow tracking shot' : 'Describe the image in English: a lighthouse on a cliff at sunset'}
-                aria-label="Descrição do que gerar"
-                rows={2}
-                maxLength={5000}
-              />
-              <div className="composer-row">
-                <span className="hint">
-                  {appActive && !appHas('text')
-                    ? 'Este fluxo não usa texto: escolha a imagem no painel e gere'
-                    : chosenStyle
-                    ? `Estilo ${chosenStyle.key} acrescenta: ${chosenStyle.add}`
-                    : appActive || (!isVideo && tplName)
-                      ? 'Ctrl + Enter gera'
-                      : 'Escreva em inglês: este modelo não entende português · Ctrl + Enter'}
-                </span>
-                {busy ? (
-                  <button className="btn" onClick={() => window.api.cancel('create')}>
-                    <Icon>{icons.stop}</Icon>
-                    Cancelar
-                  </button>
-                ) : (
-                  <button className="btn primary" onClick={() => generate()} disabled={!canGenerate}>
-                    <Icon>{icons.play}</Icon>
-                    Gerar
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <section className="starts">
-              <header>
-                <h2>Comece em segundos</h2>
-                <span>Escolha um estilo. Com o campo vazio, ele traz um exemplo pronto.</span>
-              </header>
-              <div className="cards" role="group" aria-label="Estilo">
-                {STYLES.map(s => (
-                  <button key={s.key} className="card" aria-pressed={style === s.key} onClick={() => pickStyle(s.key)} disabled={busy}>
-                    <img src={s.img} alt="" />
-                    <span>
-                      {style === s.key && <Icon size={14}>{icons.check}</Icon>}
-                      {s.key}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
-
-            {history.length > 0 && (
-              <section className="recent">
-                <header>
-                  <h2>Recentes</h2>
-                  <button className="link" onClick={() => go('history')}>Ver tudo</button>
-                </header>
-                <ul className="grid">
-                  {history.slice(0, 8).map(e => (
-                    <li key={e.file}>
-                      <button aria-pressed={current?.file === e.file} onClick={() => transition(() => open(e))} disabled={busy} title={e.prompt}>
-                        <Thumb e={e} />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-          </>
-        )}
-      </main>
-
+  const panel = (
       <aside className="panel" aria-label="Ajustes" hidden={!showPanel}>
+        {/* Com um resultado na tela, o painel é o que vai sair na próxima vez (o que fez a imagem está na legenda). */}
+        {current && !busy && <h2 className="panel-title">Próxima geração</h2>}
         {appActive ? (
           <>
             <div className="app-head">
@@ -1470,6 +1083,427 @@ export function App() {
           </>
         )}
       </aside>
+  )
+
+  const nav = (key: View, label: string, icon: ReactNode, onClick = () => go(key), active = view === key) => (
+    <button className="nav-item" aria-current={active ? 'page' : undefined} onClick={onClick} aria-label={label} title={label}>
+      <Icon>{icon}</Icon>
+      <span className="nav-label">{label}</span>
+    </button>
+  )
+
+  const gallery = (list: Entry[], empty: string) =>
+    list.length ? (
+      <ul className="tiles">
+        {list.map(e => (
+          <li key={e.file}>
+            <button onClick={() => open(e)}>
+              <Thumb e={e} style={{ aspectRatio: `${e.width} / ${e.height}` }} />
+              <span>{e.prompt}</span>
+              <small>
+                {e.width}×{e.height}{e.steps ? ` · ${e.steps} passos` : ''} · seed {e.seed} · {e.seconds}s
+              </small>
+            </button>
+          </li>
+        ))}
+      </ul>
+    ) : (
+      <div className="empty">
+        <Galaxy />
+        <p>{empty}</p>
+      </div>
+    )
+
+  return (
+    <div className="app" data-view={view} data-panel={panelBeside || undefined}>
+      <aside className="side">
+        <div className="brand">
+          {/* Marca oficial (brand/frames-mark.svg). */}
+          <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="frames-rim" x1="8" y1="22" x2="42" y2="56" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stopColor="#ffb47a" />
+                <stop offset="0.55" stopColor="#ff6a1a" />
+                <stop offset="1" stopColor="#e0480a" />
+              </linearGradient>
+            </defs>
+            <rect x="23" y="7" width="34" height="34" rx="8.5" stroke="#fff" strokeOpacity=".26" strokeWidth="3.5" />
+            <rect x="15.5" y="14.5" width="34" height="34" rx="8.5" fill="#0e0e11" stroke="#fff" strokeOpacity=".6" strokeWidth="3.5" />
+            <rect x="8" y="22" width="34" height="34" rx="8.5" fill="#0e0e11" stroke="url(#frames-rim)" strokeWidth="4.5" />
+          </svg>
+          <span className="brand-name">Frames</span>
+        </div>
+        <nav aria-label="Seções">
+          {nav(
+            'image',
+            'Início',
+            icons.home,
+            () => {
+              transition(() => setShown({ image: null, video: null }))
+              closeApp()
+              go('image')
+            },
+            homeActive,
+          )}
+          {nav('templates', 'Fluxos prontos', icons.grid)}
+          {nav('history', 'Histórico', icons.history)}
+          {nav('favorites', 'Favoritos', icons.star)}
+          {nav('models', 'Modelos', icons.models)}
+          {nav('extensions', 'Extensões', icons.puzzle)}
+          {nav('settings', 'Ajustes', icons.settings)}
+        </nav>
+
+        {favorites.length > 0 && (
+          <section className="side-list" aria-label="Favoritos recentes">
+            <h2>Favoritos</h2>
+            {favorites.slice(0, 4).map(e => (
+              <button key={e.file} onClick={() => open(e)} title={e.prompt}>
+                <Thumb e={e} />
+                <span>{e.prompt}</span>
+              </button>
+            ))}
+          </section>
+        )}
+
+        {status && (
+          <div className="disk">
+            <span>Espaço livre em {status.disk}</span>
+            <strong>{status.diskFreeGb} GB</strong>
+          </div>
+        )}
+      </aside>
+
+      <header className="top">
+        <div className="tabs slide" role="group" aria-label="Modo" style={{ '--i': tabIndex, '--n': 3 } as CSSProperties} data-none={tabIndex < 0 || undefined}>
+          {(['image', 'video', 'flow'] as const).map(key => (
+            <button key={key} aria-pressed={view === key} onClick={() => go(key)} disabled={key === 'flow' && !boot}>
+              <Icon>{icons[key]}</Icon>
+              {{ image: 'Imagem', video: 'Vídeo', flow: 'Fluxo' }[key]}
+            </button>
+          ))}
+        </div>
+        <span className="reading">
+          <Icon>{icons.queue}</Icon>
+          Fila <b>{status?.queue ?? 0}</b>
+        </span>
+      </header>
+
+      <main className="work">
+        {bootError ? (
+          <div className="notice">
+            <h1>O motor não ligou</h1>
+            <p className="detail">{bootError}</p>
+            <button className="btn" onClick={start}>Tentar de novo</button>
+          </div>
+        ) : !boot ? (
+          <div className="notice art">
+            <Galaxy />
+            <h1>{phase === 'installing' ? 'Instalando o motor' : 'Ligando o motor'}</h1>
+            <p>{phase === 'installing' ? 'Só na primeira vez. São alguns GB de download.' : 'Leva alguns segundos.'}</p>
+            <p className="log">{log}</p>
+          </div>
+        ) : view === 'flow' ? (
+          <FlowEditor
+            models={boot.models}
+            incoming={incoming}
+            onIncomingDone={clearIncoming}
+            onSaved={addSaved}
+            onNeedExtension={needExtension}
+          />
+        ) : view === 'templates' ? (
+          <Templates boot={boot} onUse={openApp} onNodes={openTemplate} onExtension={needExtension} />
+        ) : isVideo && !appActive && !videoStatus?.ready && !current ? (
+          <div className="notice art">
+            <Galaxy />
+            {!videoStatus ? (
+              <h1>Verificando o modelo de vídeo</h1>
+            ) : !videoStatus.available ? (
+              <>
+                <h1>Vídeo indisponível</h1>
+                <p>O fluxo de vídeo não veio com o motor instalado.</p>
+              </>
+            ) : (
+              <>
+                <h1>Baixe o modelo de vídeo</h1>
+                <p>
+                  O Frames gera vídeo com o Wan 2.2 5B: texto para vídeo e imagem para vídeo, no seu computador. É um download único de {gbs(videoStatus.size)}.
+                </p>
+                {videoDl ? (
+                  <div className="dl" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={videoDl.pct}>
+                    <span>
+                      Baixando arquivo {videoDl.index} de {videoDl.count} · {videoDl.pct}%
+                    </span>
+                    <i style={{ width: `${videoDl.pct}%` }} />
+                    <button className="btn small" onClick={() => window.api.cancelDownload(VIDEO_TEMPLATE)}>Cancelar</button>
+                  </div>
+                ) : (
+                  <button className="btn primary" onClick={() => window.api.download(VIDEO_TEMPLATE).catch(err => setError(message(err)))}>
+                    Baixar Wan 2.2 5B
+                  </button>
+                )}
+                <p className="log">Arquivos que faltam: {videoStatus.missing.join(', ')}</p>
+              </>
+            )}
+          </div>
+        ) : view === 'history' ? (
+          <section className="page">
+            <header>
+              <h1>Histórico</h1>
+              <span>{count(history.length, 'imagem', 'imagens')}</span>
+            </header>
+            {gallery(history, 'Nada gerado ainda. As imagens que você criar aparecem aqui.')}
+          </section>
+        ) : view === 'favorites' ? (
+          <section className="page">
+            <header>
+              <h1>Favoritos</h1>
+              <span>{count(favorites.length, 'imagem', 'imagens')}</span>
+            </header>
+            {gallery(favorites, 'Marque uma imagem com a estrela e ela fica guardada aqui.')}
+          </section>
+        ) : view === 'extensions' ? (
+          <Extensions boot={boot} onBoot={setBoot} focus={extFocus} onFocusDone={() => setExtFocus(null)} />
+        ) : view === 'settings' ? (
+          <section className="page settings">
+            <header>
+              <h1>Ajustes</h1>
+              <span>
+                {boot.gpu} · {boot.vramGb} GB na placa · {boot.ramGb} GB no PC
+              </span>
+            </header>
+            <h2>Memória da placa de vídeo</h2>
+            <div className="modes" role="radiogroup" aria-label="Modo de memória">
+              {MEMORY_MODES.map(m => (
+                <button key={m.key} role="radio" aria-checked={boot.memory.setting === m.key} onClick={() => changeMemory(m.key)} disabled={memoryBusy || busy}>
+                  <b>{m.label}</b>
+                  <small>{m.text}</small>
+                </button>
+              ))}
+            </div>
+            <p className="muted" role="status">
+              {memoryBusy
+                ? 'Ligando o motor de novo no modo escolhido…'
+                : `Em uso agora: ${boot.memory.mode === 'economy' ? 'Economia' : 'Máxima qualidade'}${boot.memory.setting === 'auto' ? `, escolhido pela placa de ${boot.vramGb} GB` : ''}.`}
+            </p>
+            {error && (
+              <p className="error" role="alert">
+                {error}
+              </p>
+            )}
+          </section>
+        ) : view === 'models' ? (
+          <Models
+            boot={boot}
+            imageModels={imageModels}
+            videoStatus={videoStatus}
+            current={model}
+            onBoot={setBoot}
+            onRemoved={f => {
+              // Era o modelo em uso: a aba Imagem passa para o próximo disponível.
+              if (model === f.name || model === f.use) setModel('')
+            }}
+            onUse={use => {
+              setModel(use)
+              closeApp()
+              go('image')
+            }}
+          />
+        ) : (
+          <>
+            <section className="stage" aria-live="polite">
+              {busy ? (
+                <div className="running">
+                  {!preview && <Galaxy />}
+                  {preview && <img className="preview" src={preview} alt="Prévia da geração" />}
+                  <div className="running-info">
+                    <p className="count">
+                      {progress ? (
+                        <>
+                          <b key={progress.done}>{progress.done}</b>
+                          <span> / {progress.total}</span>
+                        </>
+                      ) : (
+                        <span className="loading">Carregando o modelo</span>
+                      )}
+                    </p>
+                    <p>
+                      {progress ? 'passos' : 'A primeira geração demora mais'} · {elapsed}s
+                    </p>
+                  </div>
+                  <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={progress?.total ?? 1} aria-valuenow={progress?.done ?? 0}>
+                    <i style={{ width: `${progress ? (progress.done / progress.total) * 100 : 0}%` }} />
+                  </div>
+                </div>
+              ) : current ? (
+                <figure className="result" key={current.file}>
+                  {current.kind === 'video' ? (
+                    <video src={src(current)} controls autoPlay loop muted playsInline aria-label={current.prompt} />
+                  ) : (
+                    <img src={src(current)} alt={current.prompt} />
+                  )}
+                  <figcaption>
+                    {/* De onde veio: o texto e o modelo que fizeram esta imagem (o painel ao lado é a próxima geração). */}
+                    <p className="caption-prompt" title={current.prompt}>
+                      {current.prompt}
+                    </p>
+                    <span className="caption-meta">
+                      {current.model && `${modelLabel(current.model)} · `}
+                      {current.width}×{current.height}
+                      {current.kind === 'video' && current.duration ? ` · ${current.duration}s de vídeo` : ''}
+                      {current.steps ? ` · ${current.steps} passos` : ''} · seed {current.seed} · {current.seconds}s
+                    </span>
+                    {confirmTrash ? (
+                      <span className="confirm" role="group" aria-label="Confirmar exclusão">
+                        Mandar para a Lixeira? Dá para recuperar de lá.
+                        <button className="btn small" onClick={() => setConfirmTrash(false)} autoFocus>
+                          Cancelar
+                        </button>
+                        <button className="btn small primary" onClick={() => trash(current)}>
+                          Excluir
+                        </button>
+                      </span>
+                    ) : (
+                      <>
+                        <button className="btn small" onClick={() => generate(current)} disabled={!current.params || busy} title={current.params ? 'Gera de novo com tudo igual e seed nova' : 'Resultado antigo: sem configurações guardadas'}>
+                          <Icon size={15}>{icons.dice}</Icon>
+                          Variação
+                        </button>
+                        <button className="btn small" aria-pressed={!!current.fav} onClick={() => toggleFav(current)}>
+                          <Icon size={15}>{icons.star}</Icon>
+                          {current.fav ? 'Favorita' : 'Favoritar'}
+                        </button>
+                        <button className="btn small" onClick={() => useSettings(current)} title="Devolve ao painel tudo o que fez este resultado">
+                          <Icon size={15}>{icons.seed}</Icon>
+                          Usar configurações
+                        </button>
+                        <button className="btn small icon-only" popoverTarget="result-more" aria-label="Mais ações" title="Mais ações">
+                          <Icon size={15}>{icons.more}</Icon>
+                        </button>
+                        {/* Menu nativo (popover): fecha com Esc ou clique fora; cada item fecha o menu ao agir. */}
+                        <div className="menu" id="result-more" popover="auto">
+                          {[
+                            { label: 'Abrir no Fluxo', icon: icons.flow, act: () => openInFlow(current), off: busy },
+                            current.kind !== 'video' && { label: copied ? 'Imagem copiada' : 'Copiar imagem', icon: copied ? icons.check : icons.copy, act: () => copy(current.file) },
+                            { label: 'Mostrar na pasta', icon: icons.folder, act: () => window.api.reveal(current.file) },
+                            { label: 'Excluir', icon: icons.trash, act: () => (setError(''), setConfirmTrash(true)), off: busy, danger: true },
+                          ]
+                            .filter(i => !!i)
+                            .map(i => (
+                              <button
+                                key={i.label}
+                                className={i.danger ? 'danger' : undefined}
+                                disabled={i.off}
+                                onClick={e => {
+                                  ;(e.currentTarget.parentElement as HTMLElement).hidePopover()
+                                  i.act()
+                                }}
+                              >
+                                <Icon size={15}>{i.icon}</Icon>
+                                {i.label}
+                              </button>
+                            ))}
+                        </div>
+                      </>
+                    )}
+                  </figcaption>
+                </figure>
+              ) : appActive ? (
+                <div className="hero cover">
+                  {app!.thumb && <img src={app!.thumb} alt="" />}
+                  <h1>{app!.title}</h1>
+                  {app!.summary && <p>{app!.summary}</p>}
+                </div>
+              ) : (
+                <div className="hero">
+                  <img src={heroArt} alt="" />
+                  <h1>{isVideo ? 'Crie vídeos com IA, no seu computador.' : 'Crie imagens com IA, no seu computador.'}</h1>
+                  <p>{isVideo ? 'Descreva a cena e o movimento. Uma imagem inicial no painel vira o primeiro quadro.' : 'Simples para começar. Para montar seu próprio fluxo de nós, use a aba Fluxo.'}</p>
+                </div>
+              )}
+              {error && !busy && (
+                // Cancelar foi escolha do usuário: aviso neutro, não erro.
+                <p className={error === CANCELED ? 'error neutral' : 'error'} role={error === CANCELED ? 'status' : 'alert'}>
+                  {error === CANCELED ? 'Cancelado.' : error}
+                </p>
+              )}
+            </section>
+
+            <div className="composer">
+              <textarea
+                value={prompt}
+                onChange={e => setPrompt(e.target.value)}
+                onKeyDown={onPromptKey}
+                placeholder={isVideo ? 'Describe the scene and camera motion in English: a fox running through snow, slow tracking shot' : 'Describe the image in English: a lighthouse on a cliff at sunset'}
+                aria-label="Descrição do que gerar"
+                rows={2}
+                maxLength={5000}
+              />
+              <div className="composer-row">
+                <span className="hint">
+                  {appActive && !appHas('text')
+                    ? 'Este fluxo não usa texto: escolha a imagem no painel e gere'
+                    : chosenStyle
+                    ? `Estilo ${chosenStyle.key} acrescenta: ${chosenStyle.add}`
+                    : appActive || (!isVideo && tplName)
+                      ? 'Ctrl + Enter gera'
+                      : 'Escreva em inglês: este modelo não entende português · Ctrl + Enter'}
+                </span>
+                {busy ? (
+                  <button className="btn" onClick={() => window.api.cancel('create')}>
+                    <Icon>{icons.stop}</Icon>
+                    Cancelar
+                  </button>
+                ) : (
+                  <button className="btn primary" onClick={() => generate()} disabled={!canGenerate}>
+                    <Icon>{icons.play}</Icon>
+                    Gerar
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {narrow && panel}
+
+            <section className="starts">
+              <header>
+                <h2>Comece em segundos</h2>
+                <span>Escolha um estilo. Com o campo vazio, ele traz um exemplo pronto.</span>
+              </header>
+              <div className="cards" role="group" aria-label="Estilo">
+                {STYLES.map(s => (
+                  <button key={s.key} className="card" aria-pressed={style === s.key} onClick={() => pickStyle(s.key)} disabled={busy}>
+                    <img src={s.img} alt="" />
+                    <span>
+                      {style === s.key && <Icon size={14}>{icons.check}</Icon>}
+                      {s.key}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {history.length > 0 && (
+              <section className="recent">
+                <header>
+                  <h2>Recentes</h2>
+                  <button className="link" onClick={() => go('history')}>Ver tudo</button>
+                </header>
+                <ul className="grid">
+                  {history.slice(0, 8).map(e => (
+                    <li key={e.file}>
+                      <button aria-pressed={current?.file === e.file} onClick={() => transition(() => open(e))} disabled={busy} title={e.prompt}>
+                        <Thumb e={e} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </>
+        )}
+      </main>
+
+      {!narrow && panel}
 
       <footer className="foot">
         {boot ? (

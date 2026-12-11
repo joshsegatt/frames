@@ -33,6 +33,10 @@ try {
   await waitFor('motor ligado', '!!document.querySelector(".foot .ready")', 600)
   console.log('rodapé:', await js('document.querySelector(".foot").innerText.replace(/\\n/g, " | ")'))
   await sleep(1200) // arte do início assentada
+  // Quem já gerou algo abre no último resultado, sem o título grande (que fica só para a primeira vez).
+  const firstScreen = await js('({ titulo: !!document.querySelector(".hero"), resultado: !!document.querySelector(".result"), recentes: !!document.querySelector(".recent") })')
+  console.log('primeira tela:', JSON.stringify(firstScreen))
+  if (firstScreen.recentes && (firstScreen.titulo || !firstScreen.resultado)) throw new Error('Com histórico, o início deveria abrir no último resultado, sem o título grande.')
   await shot('01-vazio')
   await js('document.querySelector(".cards .card:nth-child(3)").click()')
   await sleep(300)
@@ -47,6 +51,10 @@ try {
   await waitFor('imagem pronta', '!!document.querySelector(".result img")', 300)
   await sleep(1200) // deixa a animação de entrada terminar
   console.log('legenda:', await js('document.querySelector(".caption-meta").innerText'))
+  // De onde veio: texto e modelo embaixo da imagem; o painel se diz "Próxima geração".
+  const origin = await js('({ texto: document.querySelector(".caption-prompt")?.innerText ?? "", meta: document.querySelector(".caption-meta").innerText, painel: document.querySelector(".panel-title")?.innerText ?? "" })')
+  console.log('origem do resultado:', JSON.stringify(origin))
+  if (!origin.texto.includes(PROMPTS[0].slice(0, 20)) || !/^.+ · \d+×\d+/.test(origin.meta) || origin.painel !== 'Próxima geração') throw new Error('O resultado deveria mostrar o texto e o modelo, e o painel "Próxima geração".')
   await shot('03-resultado')
 
   const before = await generate(PROMPTS[1])
@@ -71,7 +79,7 @@ try {
   await js('document.querySelectorAll(".panel .tabs button")[1].click()')
   await sleep(400)
   const seedField = await js('document.querySelector(".panel input[type=text]").value')
-  const copyLabel = await js('[...document.querySelectorAll(".result .btn")].find(b => /copia/i.test(b.innerText))?.innerText')
+  const copyLabel = await js('[...document.querySelectorAll(".result button")].find(b => /copia/i.test(b.textContent))?.textContent.trim()')
   console.log('seed no campo:', seedField, '| botão copiar:', copyLabel)
   if (!seedField || copyLabel !== 'Imagem copiada') throw new Error('Ações do resultado não responderam (Usar configurações ou Copiar imagem).')
 
@@ -115,7 +123,8 @@ try {
   await waitFor('confirmação de excluir', '!!document.querySelector(".result .confirm")', 5)
   await shot('40-excluir')
   await js('[...document.querySelectorAll(".result .confirm .btn")].find(b => b.innerText === "Excluir").click()')
-  await waitFor('resultado excluído', '!document.querySelector(".result")', 10)
+  // Sai da tela; no lugar entra o resultado anterior desta aba.
+  await waitFor('resultado excluído', `!document.querySelector('.result img')?.src.endsWith(${JSON.stringify(encodeURIComponent(trashed))})`, 10)
   const outFile = path.join(enginePaths(framesHome()).data, 'output', trashed)
   // O resultado sai da tela antes (vídeo tocando segura o arquivo); a Lixeira termina logo depois.
   for (let i = 0; i < 40 && existsSync(outFile); i++) await sleep(250)
@@ -218,6 +227,20 @@ try {
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   await sleep(400)
   await shot('06-janela-minima')
+  // Zoom de 200% (720 px de largura): lateral só com ícones e o painel dentro da área, embaixo do campo de texto.
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 720, height: 450, deviceScaleFactor: 2, mobile: false })
+  await sleep(800)
+  const tight = await js(`(() => {
+    const work = document.querySelector('.work')
+    const panel = work.querySelector(':scope > .panel')
+    const composer = work.querySelector('.composer')
+    return { area: Math.round(work.getBoundingClientRect().width), lateral: Math.round(document.querySelector('.side').getBoundingClientRect().width), painelEmbaixo: !!panel && !!composer && !!(composer.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING) }
+  })()`)
+  console.log('zoom 200%:', JSON.stringify(tight))
+  await shot('42-zoom-200')
+  await cdp('Emulation.clearDeviceMetricsOverride')
+  await sleep(500)
+  if (tight.area < 500 || tight.lateral > 80 || !tight.painelEmbaixo) throw new Error('Em 720 px a área de trabalho deveria ocupar a largura, com o painel embaixo do campo de texto.')
   await cdp('Emulation.clearDeviceMetricsOverride')
 
   await js('document.querySelectorAll(".top .tabs button")[1].click()')
@@ -244,6 +267,14 @@ try {
   console.log('galeria:', await js('document.querySelector(".templates > header span").innerText'), '| colunas:', columns, '| objetivos:', await js('[...document.querySelectorAll(".chips button")].map(b => b.innerText.replace(/\\s+/g, " ")).join(" / ")'), '| com selo de placa:', await js('document.querySelectorAll(".tpl-fit").length'), '| texto ComfyUI visível:', await js('/comfyui/i.test(document.body.innerText) ? "sim" : "nenhum"'))
   if (columns < 3) throw new Error(`Galeria com ${columns} colunas; esperado 3 ou mais.`)
   await shot('18-fluxos-prontos')
+  // Ordem: prontos, depois cabe, fica lento e não cabe (nunca um pior antes de um melhor).
+  const order = await js(`(() => {
+    const rank = l => l.querySelector('.tpl-status.ok') ? 0 : ({ ok: 1, slow: 2, no: 3 })[l.querySelector('.tpl-fit')?.dataset.level] ?? 3
+    const r = [...document.querySelectorAll('.tpl')].map(rank)
+    return { emOrdem: r.every((x, i) => i === 0 || r[i - 1] <= x), primeiro: r[0], ggufDicas: document.querySelectorAll('.tpl-hint').length }
+  })()`)
+  console.log('ordem da galeria:', JSON.stringify(order))
+  if (!order.emOrdem) throw new Error('A galeria deveria vir em ordem: prontos, cabe, fica lento, não cabe.')
   const allTpl = await js('document.querySelectorAll(".tpl").length')
   await js('[...document.querySelectorAll(".tpl-ready")].find(l => l.innerText.includes("Cabe na minha placa")).querySelector("input").click()')
   await sleep(500)
@@ -317,6 +348,11 @@ try {
     await sleep(600)
   }
   await useTemplate('Z-Image-Turbo Int8')
+  // Fluxo recém-aberto: o palco mostra a capa dele, não o resultado do modelo anterior.
+  const cover = await js('document.querySelector(".hero.cover h1")?.innerText ?? ""')
+  console.log('capa do fluxo:', cover)
+  if (!cover.startsWith('Z-Image-Turbo Int8')) throw new Error('O modo simples deveria abrir com a capa do fluxo no palco.')
+  await shot('43-capa-do-fluxo')
   console.log('modo app:', await js('document.querySelector(".app-head b").innerText'), '| aba:', await js('document.querySelector(".app > .top .tabs button[aria-pressed=true]")?.innerText'), '| controles:', await js('[...document.querySelectorAll(".panel .field > span, .panel .field legend")].map(e => e.innerText.split("\\n")[0]).join(", ")'))
   const beforeApp = await generate('a red fox sitting in fresh snow, soft morning light, wildlife photo')
   await waitFor('imagem do Modo App', `!!document.querySelector(".result img") && document.querySelector(".result img").src !== ${JSON.stringify(beforeApp)} || !!document.querySelector(".error")`, 600)

@@ -18,15 +18,21 @@ const OBJECTIVES: { key: Template['objective'] | ''; label: string }[] = [
 ]
 const OBJECTIVE_NAME: Record<Template['objective'], string> = { create: 'Criar imagem', edit: 'Editar imagem', video: 'Vídeo', tools: 'Ferramentas', other: 'Outros' }
 
-type Props = { boot: BootInfo; onUse: (name: string) => void; onNodes: (name: string, title: string) => void }
+type Props = { boot: BootInfo; onUse: (name: string) => void; onNodes: (name: string, title: string) => void; onExtension: (id: string) => void }
+
+// Ordem da galeria: o que já dá para usar primeiro, depois o que cabe, o que fica lento e o que não cabe.
+const RANK = { ok: 1, slow: 2, no: 3 } as const
+// Famílias com versões GGUF menores (Flux, Qwen-Image, Wan): a extensão GGUF da lista carrega elas.
+const GGUF_FAMILY = /flux|qwen|wan2?[._-]?\d/i
 
 /** Fluxos prontos por objetivo, com o que cabe na placa e o que falta baixar. Usar abre no modo simples; os nós ficam a um clique. */
-export function Templates({ boot, onUse, onNodes }: Props) {
+export function Templates({ boot, onUse, onNodes, onExtension }: Props) {
   const [list, setList] = useState<Template[] | null>(null)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [objective, setObjective] = useState<Template['objective'] | ''>('')
-  const [onlyFit, setOnlyFit] = useState(false)
+  // Placa de até 8 GB começa só com o que cabe: o resto seria uma parede de "Não cabe".
+  const [onlyFit, setOnlyFit] = useState(boot.vramGb <= 8)
   const [onlyReady, setOnlyReady] = useState(false)
   const [progress, setProgress] = useState<Record<string, Progress>>({})
   const [failed, setFailed] = useState<Record<string, string>>({})
@@ -59,13 +65,15 @@ export function Templates({ boot, onUse, onNodes }: Props) {
   }, [list])
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return (list ?? []).filter(
+    const filtered = (list ?? []).filter(
       t =>
         (!objective || t.objective === objective) &&
         (!onlyReady || t.models.every(m => m.installed)) &&
         (!onlyFit || fit(t)?.level === 'ok') &&
         (!q || `${t.title} ${t.description} ${t.category} ${t.tags.join(' ')}`.toLowerCase().includes(q)),
     )
+    const rank = (t: Template) => (t.models.every(m => m.installed) ? 0 : (RANK[fit(t)?.level ?? 'no'] ?? 3))
+    return filtered.sort((a, b) => rank(a) - rank(b)) // sort estável: dentro de cada grupo fica a ordem do motor
   }, [list, query, objective, onlyReady, onlyFit]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const start = (name: string) => {
@@ -169,6 +177,14 @@ export function Templates({ boot, onUse, onNodes }: Props) {
                 )}
               </div>
               {failed[t.name] && <p className="tpl-error">{failed[t.name]}</p>}
+              {f?.level === 'no' && t.models.some(m => GGUF_FAMILY.test(m.name)) && (
+                <p className="tpl-hint">
+                  Não cabe como está. Este modelo tem versões GGUF menores, que a extensão GGUF carrega nos nós.{' '}
+                  <button className="link" onClick={() => onExtension('ComfyUI-GGUF')}>
+                    Ver extensão
+                  </button>
+                </p>
+              )}
             </li>
           )
         })}
