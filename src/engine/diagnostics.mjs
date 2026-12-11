@@ -24,13 +24,17 @@ export function readTail(file, n) {
  * @param {string} text @param {string} homedir
  */
 export function redact(text, homedir) {
-  if (!homedir) return text
-  const user = path.basename(homedir)
   const escape = (/** @type {string} */ s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return text
-    .replace(new RegExp(escape(homedir), 'gi'), '~')
-    .replace(new RegExp(escape(homedir.replace(/\\/g, '/')), 'gi'), '~')
-    .replace(new RegExp(`\\b${escape(user)}\\b`, 'gi'), '<usuário>')
+  let out = text
+  if (homedir) {
+    out = out.replace(new RegExp(escape(homedir), 'gi'), '~').replace(new RegExp(escape(homedir.replace(/\\/g, '/')), 'gi'), '~')
+  }
+  // Qualquer pasta de usuário do Windows, em qualquer forma: C:\Users\X, C:\\Users\\X (Python), C:/Users/X e o nome curto (JOSHSE~1).
+  out = out.replace(/([A-Za-z]:(?:\\{1,2}|\/)Users(?:\\{1,2}|\/))[^\\/'"\s]+/gi, '$1<usuário>')
+  if (!homedir) return out
+  // O nome solto, com limite de palavra que entende acento (André, José): o \b comum só conhece letras sem acento.
+  const user = path.basename(homedir)
+  return out.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${escape(user)}(?![\\p{L}\\p{N}_])`, 'giu'), '<usuário>')
 }
 
 /**

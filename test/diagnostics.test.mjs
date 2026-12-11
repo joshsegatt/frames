@@ -37,3 +37,18 @@ test('diagnóstico sem a pasta nem o nome do usuário', () => {
   assert.match(text, /Extensões ligadas: nenhuma/)
   assert.equal(redact('nada a esconder', ''), 'nada a esconder')
 })
+
+test('diagnóstico sem nome com acento, barra dobrada do Python nem nome curto do Windows', () => {
+  const homedir = 'C:\\Users\\André'
+  const log = [
+    "FileNotFoundError: 'C:\\\\Users\\\\André\\\\.cache\\\\huggingface\\\\x.bin'",
+    'uv: erro em C:\\Users\\JOSHSE~1\\AppData\\Local\\Temp\\build.py',
+    'usuário André abriu o app',
+  ].join('\n')
+  const out = redact(log, homedir)
+  assert.doesNotMatch(out, /André|JOSHSE/)
+  assert.match(out, /C:\\\\Users\\\\<usuário>\\\\.cache/)
+  assert.match(out, /C:\\Users\\<usuário>\\AppData/)
+  // Sem pasta de usuário conhecida, ainda tira o trecho de pasta.
+  assert.doesNotMatch(redact('em C:/Users/Bia/Frames', ''), /Bia/)
+})
