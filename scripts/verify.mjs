@@ -154,11 +154,25 @@ try {
   await waitFor('modelos atuais no seletor', `[...document.querySelectorAll("${MODEL_SELECT} option")].some(o => o.value.startsWith("tpl:"))`, 60)
   const checkpoint = await js(`document.querySelector("${MODEL_SELECT}").value`)
   console.log('seletor:', await js(`[...document.querySelectorAll("${MODEL_SELECT} option")].map(o => o.innerText).join(" | ")`))
-  if ((await choose('tpl:image_z_image_turbo_int8')) !== 'tpl:image_z_image_turbo_int8') throw new Error('Z-Image Turbo não está no seletor.')
+  // Um modelo que ainda não está no PC: aviso de memória, Baixar e Gerar desligado.
+  if ((await choose('tpl:image_flux2_klein_text_to_image')) !== 'tpl:image_flux2_klein_text_to_image') throw new Error('Flux.2 Klein não está no seletor.')
   await waitFor('aviso de memória e Baixar', '[...document.querySelectorAll(".panel .btn")].some(b => b.innerText.startsWith("Baixar")) && !!document.querySelector(".panel .model-card + small")', 10)
-  console.log('modelo para baixar:', await js('document.querySelector(".panel .model-card").innerText.replace(/\\n/g, " · ")'), '|', await js('document.querySelector(".panel .model-card + small").innerText'), '| Gerar habilitado:', await js('!document.querySelector(".composer .btn.primary").disabled'))
+  console.log('modelo para baixar:', await js('document.querySelector(".panel .model-card b").innerText'), '|', await js('document.querySelector(".panel .model-card small").innerText'), '|', await js('document.querySelector(".panel .model-card + small").innerText'), '| Gerar habilitado:', await js('!document.querySelector(".composer .btn.primary").disabled'))
   await sleep(400)
   await shot('25-modelo-atual')
+
+  // Z-Image Turbo Int8 já baixado: gera de verdade com um modelo atual.
+  if ((await choose('tpl:image_z_image_turbo_int8')) !== 'tpl:image_z_image_turbo_int8') throw new Error('Z-Image Turbo não está no seletor.')
+  await sleep(400)
+  const zImage = await js('![...document.querySelectorAll(".panel .btn")].some(b => b.innerText.startsWith("Baixar"))')
+  if (zImage) {
+    const beforeZ = await generate('a red fox sitting in fresh snow, soft morning light, wildlife photo')
+    await waitFor('imagem do Z-Image', `!!document.querySelector(".result img") && document.querySelector(".result img").src !== ${JSON.stringify(beforeZ)} || !!document.querySelector(".error")`, 900)
+    await sleep(1200)
+    console.log('Z-Image Turbo Int8:', await js('document.querySelector(".error")?.innerText ?? document.querySelector(".caption-meta").innerText'))
+    if (await js('!!document.querySelector(".error")')) throw new Error('Geração com o Z-Image Turbo falhou.')
+    await shot('30-z-image')
+  } else console.log('Z-Image Turbo Int8: não baixado, geração com modelo atual pulada')
   await choose(checkpoint)
 
   // Imagem para imagem com o checkpoint: imagem de entrada e força de 50%.
@@ -192,11 +206,19 @@ try {
   await shot('28-ajustes-economia')
   await js('document.querySelectorAll(".top .tabs button")[0].click()')
   await sleep(500)
-  const beforeEco = await generate('a lighthouse on a cliff at sunset, crashing waves, cinematic photo')
-  await waitFor('imagem no modo Economia', `!!document.querySelector(".result img") && document.querySelector(".result img").src !== ${JSON.stringify(beforeEco)} || !!document.querySelector(".error")`, 600)
-  console.log('gerado em Economia:', await js('document.querySelector(".error")?.innerText ?? document.querySelector(".caption-meta").innerText'))
-  if (await js('!!document.querySelector(".error")')) throw new Error('Geração no modo Economia falhou.')
-  await shot('29-economia-resultado')
+  // Economia com o checkpoint e, se baixado, com o modelo atual (já compactado em int8).
+  for (const pick of zImage ? [checkpoint, 'tpl:image_z_image_turbo_int8'] : [checkpoint]) {
+    await waitFor('lista de modelos de volta', `[...document.querySelectorAll("${MODEL_SELECT} option")].some(o => o.value === ${JSON.stringify(pick)})`, 60)
+    await choose(pick)
+    await sleep(300)
+    const beforeEco = await generate('a lighthouse on a cliff at sunset, crashing waves, cinematic photo')
+    await waitFor('imagem no modo Economia', `!!document.querySelector(".result img") && document.querySelector(".result img").src !== ${JSON.stringify(beforeEco)} || !!document.querySelector(".error")`, 900)
+    await sleep(1200)
+    console.log(`gerado em Economia (${pick}):`, await js('document.querySelector(".error")?.innerText ?? document.querySelector(".caption-meta").innerText'))
+    if (await js('!!document.querySelector(".error")')) throw new Error(`Geração no modo Economia falhou com ${pick}.`)
+    await shot(pick === checkpoint ? '29-economia-resultado' : '31-economia-z-image')
+  }
+  await choose(checkpoint)
   await js('[...document.querySelectorAll(".nav-item")].find(b => b.innerText.includes("Ajustes")).click()')
   await waitFor('tela de Ajustes', '!!document.querySelector(".settings .modes")', 10)
   await js('[...document.querySelectorAll(".modes button")].find(b => b.innerText.startsWith("Automático")).click()')

@@ -860,7 +860,11 @@ export function App() {
               />
               <div className="composer-row">
                 <span className="hint">
-                  {chosenStyle ? `Estilo ${chosenStyle.key} acrescenta: ${chosenStyle.add}` : 'Escreva em inglês: este modelo não entende português · Ctrl + Enter'}
+                  {chosenStyle
+                    ? `Estilo ${chosenStyle.key} acrescenta: ${chosenStyle.add}`
+                    : !isVideo && tplName
+                      ? 'Ctrl + Enter gera'
+                      : 'Escreva em inglês: este modelo não entende português · Ctrl + Enter'}
                 </span>
                 {busy ? (
                   <button className="btn" onClick={() => window.api.cancel('create')}>
