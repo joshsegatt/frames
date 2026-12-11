@@ -1,7 +1,7 @@
 {
   "name": "frames",
   "version": "0.1.0",
-  "description": "Frames: app desktop de geração de imagem e vídeo sobre o motor do ComfyUI",
+  "description": "Frames: app desktop de geração de imagem e vídeo por IA",
   "license": "GPL-3.0-only",
   "private": true,
   "type": "module",
@@ -12,22 +12,70 @@
     "engine:install": "node src/engine/install.mjs",
     "typecheck": "tsc -p .",
     "test": "node --test",
-    "verify": "vite build && node scripts/verify.mjs"
+    "verify": "vite build && node scripts/verify.mjs",
+    "icons": "electron scripts/build-icons.mjs",
+    "dist": "vite build && electron-builder --win"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "@xyflow/react": "^13.1.0",
     "electron": "^39.0.0",
+    "electron-builder": "^26.18.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^5.9.2",
     "vite": "^8.4.2"
   },
   "allowScripts": {
-    "electron@39.8.10": true
+    "electron@39.8.10": true,
+    "electron-winstaller": false
   },
-  "dependencies": {
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+  "author": "Frames",
+  "build": {
+    "appId": "app.frames.desktop",
+    "productName": "Frames",
+    "copyright": "Frames · GPL-3.0",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**",
+      "src/main.mjs",
+      "src/preload.cjs",
+      "src/engine/**",
+      "src/renderer/flow/graph.mjs",
+      "src/renderer/flow/import.mjs",
+      "build/icon.ico",
+      "package.json",
+      "!**/*.map"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Frames",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "license": "LICENSE",
+      "artifactName": "Frames-Setup-${version}.exe"
+    }
   }
 }

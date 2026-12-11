@@ -11,14 +11,35 @@ const on = channel => (/** @type {(value: unknown) => void} */ callback) => {
   return () => ipcRenderer.removeListener(channel, handler)
 }
 
+/** @param {string} channel */
+const call = channel => (/** @type {unknown} */ arg) => ipcRenderer.invoke(channel, arg)
+
 contextBridge.exposeInMainWorld('api', {
-  boot: () => ipcRenderer.invoke('frames:boot'),
-  generate: (/** @type {unknown} */ params) => ipcRenderer.invoke('frames:generate', params),
-  cancel: () => ipcRenderer.invoke('frames:cancel'),
-  showNodes: (/** @type {boolean} */ show) => ipcRenderer.invoke('frames:nodes', show),
-  reveal: (/** @type {string} */ file) => ipcRenderer.invoke('frames:reveal', file),
-  copy: (/** @type {string} */ file) => ipcRenderer.invoke('frames:copy', file),
+  boot: call('frames:boot'),
+  history: call('frames:history'),
+  status: call('frames:status'),
+  generate: call('frames:generate'),
+  cancel: call('frames:cancel'),
+  catalog: call('frames:catalog'),
+  runFlow: call('frames:run-flow'),
+  openFlow: call('frames:flow-open'),
+  templates: call('frames:templates'),
+  videoStatus: call('frames:video-status'),
+  generateVideo: call('frames:generate-video'),
+  uploadImage: call('frames:upload-image'),
+  entryGraph: call('frames:entry-graph'),
+  templateJson: call('frames:template-json'),
+  download: call('frames:download'),
+  cancelDownload: call('frames:download-cancel'),
+  saveFlow: (/** @type {string} */ name, /** @type {unknown} */ content) => ipcRenderer.invoke('frames:flow-save', name, content),
+  reveal: call('frames:reveal'),
+  copy: call('frames:copy'),
+  openModelsFolder: call('frames:models-folder'),
+  favorite: (/** @type {string} */ file, /** @type {boolean} */ fav) => ipcRenderer.invoke('frames:favorite', file, fav),
   onPhase: on('frames:phase'),
   onLog: on('frames:log'),
   onProgress: on('frames:progress'),
+  onPreview: on('frames:preview'),
+  onNode: on('frames:node'),
+  onDownload: on('frames:download'),
 })

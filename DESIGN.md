@@ -1,62 +1,108 @@
 ---
 name: Frames
-description: App desktop de geração de imagem por IA; bancada escura e neutra onde a imagem gerada é a única cor forte.
+description: App desktop de geração de imagem por IA em preto 3D; peças em relevo com reflexo, lajes de trabalho, cavidades para preencher e um único acento laranja.
 colors:
-  bg: "#0a0a0c"
-  surface-1: "#131316"
-  surface-2: "#1c1c21"
-  surface-3: "#26262d"
-  line: "rgb(255 255 255 / 0.08)"
-  line-strong: "rgb(255 255 255 / 0.16)"
-  text: "#f3f3f6"
-  text-2: "#a4a4ae"
-  text-3: "#8b8b96"
-  accent: "#5b96ff"
-  ok: "#3ecf8e"
-  danger: "#ff7a7a"
+  bg: "#000000"
+  well: "#000000"
+  ambient: "#121216"
+  side-top: "#0e0e11"
+  side-bottom: "#070708"
+  s1: "#0b0b0d"
+  s2: "#141417"
+  s3: "#1f1f24"
+  slab-top: "#16161a"
+  raised-top: "#2c2c33"
+  raised-bottom: "#17171a"
+  line: "rgb(255 255 255 / 0.07)"
+  text: "#f4f4f6"
+  text-2: "#a6a6ae"
+  text-3: "#86868f"
+  white-top: "#ffffff"
+  white-bottom: "#d9d9de"
+  accent: "#ff6a1a"
+  accent-light: "#ff8a3d"
+  ok: "#35d07f"
+  danger: "#ff7b72"
 typography:
   display:
-    fontFamily: "'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, sans-serif"
+    fontFamily: "'Geist', 'Segoe UI', system-ui, sans-serif"
     fontSize: "88px"
     fontWeight: 650
     lineHeight: 1
-    letterSpacing: "-0.04em"
-    fontFeature: "tnum"
-  headline:
-    fontFamily: "'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, sans-serif"
+    letterSpacing: "-0.05em"
+    fontFeature: "'ss01', 'cv11', 'tnum'"
+  display-aside:
+    fontFamily: "'Geist', 'Segoe UI', system-ui, sans-serif"
     fontSize: "28px"
     fontWeight: 650
-    lineHeight: 1.15
+    lineHeight: 1
+    letterSpacing: "-0.02em"
+  hero:
+    fontFamily: "'Geist', 'Segoe UI', system-ui, sans-serif"
+    fontSize: "52px"
+    fontWeight: 650
+    lineHeight: 1
+    letterSpacing: "-0.045em"
+  hero-narrow:
+    fontFamily: "'Geist', 'Segoe UI', system-ui, sans-serif"
+    fontSize: "42px"
+    fontWeight: 650
+    lineHeight: 1
+    letterSpacing: "-0.045em"
+  page-title:
+    fontFamily: "'Geist', 'Segoe UI', system-ui, sans-serif"
+    fontSize: "32px"
+    fontWeight: 640
+    lineHeight: 1.45
+    letterSpacing: "-0.035em"
+  headline:
+    fontFamily: "'Geist', 'Segoe UI', system-ui, sans-serif"
+    fontSize: "30px"
+    fontWeight: 640
+    lineHeight: 1.1
+    letterSpacing: "-0.02em"
+  title:
+    fontFamily: "'Geist', 'Segoe UI', system-ui, sans-serif"
+    fontSize: "18px"
+    fontWeight: 650
+    letterSpacing: "-0.02em"
+  section:
+    fontFamily: "'Geist', 'Segoe UI', system-ui, sans-serif"
+    fontSize: "15px"
+    fontWeight: 640
     letterSpacing: "-0.02em"
   prompt:
-    fontFamily: "'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif"
-    fontSize: "15px"
+    fontFamily: "'Geist', 'Segoe UI', system-ui, sans-serif"
+    fontSize: "15.5px"
     fontWeight: 400
     lineHeight: 1.5
   body:
-    fontFamily: "'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif"
+    fontFamily: "'Geist', 'Segoe UI', system-ui, sans-serif"
     fontSize: "14px"
     fontWeight: 400
     lineHeight: 1.45
+    fontFeature: "'ss01', 'cv11'"
+  control:
+    fontFamily: "'Geist', 'Segoe UI', system-ui, sans-serif"
+    fontSize: "13px"
+    fontWeight: 600
+    lineHeight: 1.45
   label:
-    fontFamily: "'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif"
+    fontFamily: "'Geist', 'Segoe UI', system-ui, sans-serif"
     fontSize: "12.5px"
     fontWeight: 600
     lineHeight: 1.45
   caption:
-    fontFamily: "'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif"
+    fontFamily: "'Geist', 'Segoe UI', system-ui, sans-serif"
     fontSize: "12px"
     fontWeight: 400
     lineHeight: 1.45
-  micro:
-    fontFamily: "'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif"
-    fontSize: "11px"
-    fontWeight: 500
-    lineHeight: 1.45
 rounded:
+  glyph: "3px"
+  xs: "8px"
   s: "10px"
   m: "14px"
-  l: "20px"
+  l: "22px"
   pill: "99px"
 spacing:
   xs: "4px"
@@ -64,239 +110,350 @@ spacing:
   md: "12px"
   lg: "16px"
   xl: "20px"
-  2xl: "24px"
 components:
   button-primary:
-    backgroundColor: "{colors.text}"
+    backgroundColor: "{colors.white-top}"
     textColor: "{colors.bg}"
+    typography: "{typography.body}"
     rounded: "{rounded.pill}"
-    padding: "9px 26px"
-  button-primary-hover:
-    backgroundColor: "#ffffff"
-    textColor: "{colors.bg}"
+    padding: "9px 30px 9px 26px"
   button-primary-disabled:
-    backgroundColor: "{colors.surface-2}"
+    backgroundColor: "{colors.s2}"
     textColor: "{colors.text-3}"
-  button-secondary:
-    backgroundColor: "{colors.surface-2}"
+  button-raised:
+    backgroundColor: "{colors.raised-top}"
     textColor: "{colors.text}"
+    typography: "{typography.body}"
     rounded: "{rounded.pill}"
-    padding: "9px 20px"
-  button-secondary-hover:
-    backgroundColor: "{colors.surface-3}"
+    padding: "9px 18px"
+  button-raised-small:
+    backgroundColor: "{colors.raised-top}"
+    textColor: "{colors.text}"
+    typography: "{typography.label}"
+    rounded: "{rounded.pill}"
+    padding: "6px 12px"
+  button-icon:
+    backgroundColor: "{colors.raised-top}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.s}"
+    width: "42px"
   link:
     textColor: "{colors.text-2}"
     typography: "{typography.label}"
     rounded: "{rounded.s}"
+    padding: "4px 2px"
   link-hover:
     textColor: "{colors.text}"
-  segmented:
-    backgroundColor: "{colors.surface-2}"
+  tabs:
+    backgroundColor: "{colors.well}"
     textColor: "{colors.text-2}"
-    rounded: "{rounded.pill}"
-    padding: "3px"
-  segmented-item-selected:
-    backgroundColor: "{colors.surface-3}"
-    textColor: "{colors.text}"
-    rounded: "{rounded.pill}"
-    padding: "5px 14px"
-  input-field:
-    backgroundColor: "{colors.surface-2}"
+    rounded: "{rounded.m}"
+    padding: "4px"
+  tabs-thumb:
+    backgroundColor: "{colors.raised-top}"
     textColor: "{colors.text}"
     rounded: "{rounded.s}"
+    padding: "8px 12px"
+  nav-item:
+    textColor: "{colors.text-2}"
+    typography: "{typography.body}"
+    rounded: "{rounded.m}"
     padding: "10px 12px"
+  nav-item-current:
+    backgroundColor: "{colors.raised-top}"
+    textColor: "{colors.text}"
+  side-list-item:
+    textColor: "{colors.text-2}"
+    typography: "{typography.control}"
+    rounded: "{rounded.s}"
+    padding: "6px 8px"
+  queue-readout:
+    textColor: "{colors.text-2}"
+    typography: "{typography.control}"
+  style-card:
+    backgroundColor: "{colors.s1}"
+    textColor: "{colors.text}"
+    typography: "{typography.control}"
+    rounded: "{rounded.m}"
+  model-card:
+    backgroundColor: "{colors.raised-top}"
+    textColor: "{colors.text}"
+    typography: "{typography.body}"
+    rounded: "{rounded.m}"
+    padding: "8px 14px 8px 8px"
+  input-field:
+    backgroundColor: "{colors.well}"
+    textColor: "{colors.text}"
+    typography: "{typography.body}"
+    rounded: "{rounded.s}"
+    padding: "11px 12px"
   format-option:
-    backgroundColor: "{colors.surface-1}"
+    backgroundColor: "{colors.s2}"
     textColor: "{colors.text-2}"
     rounded: "{rounded.s}"
     padding: "10px 0 8px"
   format-option-selected:
-    backgroundColor: "{colors.surface-3}"
+    backgroundColor: "{colors.raised-top}"
     textColor: "{colors.text}"
-  rail-item:
-    textColor: "{colors.text-2}"
-    typography: "{typography.micro}"
-    rounded: "{rounded.m}"
-    padding: "10px 0 8px"
-  rail-item-hover:
-    backgroundColor: "{colors.surface-1}"
-    textColor: "{colors.text}"
-  rail-item-current:
-    backgroundColor: "{colors.surface-2}"
-    textColor: "{colors.text}"
-  stage:
-    backgroundColor: "{colors.surface-1}"
-    rounded: "{rounded.l}"
   composer:
-    backgroundColor: "{colors.surface-1}"
+    backgroundColor: "{colors.slab-top}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.l}"
+    padding: "10px"
+  composer-field:
+    backgroundColor: "{colors.well}"
     textColor: "{colors.text}"
     typography: "{typography.prompt}"
+    rounded: "{rounded.m}"
+    padding: "14px 16px"
+  stage:
+    backgroundColor: "{colors.slab-top}"
     rounded: "{rounded.l}"
-    padding: "14px 14px 12px 18px"
-  history-thumb:
-    rounded: "{rounded.s}"
-    size: "56px"
+  panel:
+    backgroundColor: "{colors.slab-top}"
+    rounded: "{rounded.l}"
+    padding: "12px 14px 20px"
+  rows:
+    backgroundColor: "{colors.slab-top}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.l}"
+    padding: "4px 16px"
+  tile:
+    backgroundColor: "{colors.slab-top}"
+    textColor: "{colors.text}"
+    typography: "{typography.control}"
+    rounded: "{rounded.l}"
+    padding: "8px 8px 12px"
+  disk-readout:
+    backgroundColor: "{colors.slab-top}"
+    textColor: "{colors.text-3}"
+    typography: "{typography.caption}"
+    rounded: "{rounded.m}"
+    padding: "12px 14px"
 ---
 
 # Design System: Frames
 
 ## Overview
 
-**Creative North Star: "A Sala Escura"**
+**Direção (fixada pelo dono): nível Revolut, 3D black estilizado, sem roxo.**
 
-_Nome proposto pelo registro do sistema; a confirmar com o dono._
+Este registro descreve a interface construída em `src/renderer`, não um plano. O fundo é preto puro com uma luz ambiente quase imperceptível vinda de cima, e todo o volume é desenhado por luz: cada material tem uma face em degradê, uma aresta iluminada no topo e, nas peças que se apertam, um reflexo que cobre os 42% de cima. São três materiais com papéis fixos. O relevo é a peça mais clara, para o que se aperta ou está ativo. A laje é o plano de trabalho, um grafite baixo onde o conteúdo e os controles ficam apoiados. A cavidade é preto puro afundado, para o que se preenche.
 
-O Frames é uma bancada de revelação: tudo em volta fica apagado para que a imagem gerada seja a única coisa colorida na tela. O fundo é quase preto com um traço frio, as superfícies sobem em degraus curtos de cinza, e o que é interativo se distingue por tom, não por cor. A organização é a que o usuário de ComfyUI já conhece (trilho à esquerda, trabalho no centro, ajustes à direita); o acabamento é que muda: cantos generosos, pílulas, numerais tabulares e nenhuma moldura sobrando.
-
-A densidade é de ferramenta, não de vitrine: texto de 14px, rótulos de 12.5px, um único título por estado do palco. O app fala a verdade em números reais (placa, memória, passos, seed, segundos) e os trata como tipografia, não como enfeite.
+A estrutura é a de um app de criação conhecido: barra lateral de seções, abas de modo no topo, palco e compositor no centro, ajustes à direita e rodapé de estado. A densidade é de ferramenta (corpo de 14px, rótulos de 12.5px). Cor fora do preto e do grafite só aparece em três lugares: o laranja de acento, o verde e o vermelho de status, e as imagens. Toda imagem da interface saiu do próprio motor do Frames: as geradas pelo usuário, a arte de abertura (molduras pretas com fio laranja) e as seis capas dos cards de estilo, com origem registrada ao lado dos arquivos. Todo número na tela vem do motor ou do disco.
 
 **Key Characteristics:**
-- Escuro neutro e frio; a imagem gerada é a única cor forte.
-- Interface plana, em degraus de tom; só a imagem gerada flutua.
-- Ação principal em pílula branca, uma por tela.
-- Seleção em cinza mais claro; azul reservado para foco.
-- Fonte do sistema Windows, peso 650 nos títulos, numerais tabulares em todo dado.
-- Movimento curto com desaceleração longa, sem quique.
+- Preto puro de fundo; três materiais (relevo, laje, cavidade) com luz de cima.
+- Um único acento laranja para foco, progresso, opção escolhida e ícone ativo; o que está aceso emite um brilho curto da própria cor.
+- Ação principal em pílula branca com volume, uma por tela.
+- Geist em todo o texto, pesos de 640 a 680 nos títulos, numerais tabulares em todo dado.
+- A peça ativa desliza; as telas se cruzam; nada quica.
+- Sem roxo e sem gradiente de duas cores.
 
 ## Colors
 
-Sete funções nomeadas, servidas por doze tokens: Texto, Acento, Ok, Perigo, Fundo, Superfície e Linha. Os valores normativos estão no frontmatter; aqui fica o papel de cada função.
+Oito funções nomeadas, servidas por vinte e um tokens. Os valores normativos estão no frontmatter; aqui fica o papel de cada função.
 
 ### Primary
-- **Texto** (`text`, `text-2`, `text-3`): três degraus. `text` é o conteúdo e também o preenchimento do que conduz a ação: a pílula "Gerar", a barra de progresso, o trecho preenchido e o polegar do slider, o contorno da miniatura selecionada. `text-2` serve rótulos de campo, parágrafos de apoio, status da placa, ações em texto e itens não selecionados. `text-3` serve placeholder, dicas, metadados da legenda e texto de botão desabilitado.
+- **Laranja** (`accent`, `accent-light`): o único acento. `accent` é o anel de foco do teclado (2px, afastado 2px), o fio de 1px em volta de campo em foco e de formato selecionado, o anel de 2px do card de estilo escolhido, o trilho preenchido do slider, o ícone do item ativo na lateral, a estrela de favorita, a marca de escolhido no card, o contorno da marca, o cursor e a seleção de texto (a 35%). `accent-light` existe em um lugar só: a ponta inicial do degradê da barra de passos, que vai dele até `accent`. Com alfa, o mesmo laranja faz os brilhos de emissão (ver Elevation & Depth).
 
 ### Secondary
-- **Acento** (`accent`): foco, e só foco. Anel do teclado (2px, afastado 2px), borda dos campos e do compositor quando estão em foco, cursor de texto e seleção de texto (a 35% de opacidade). Nunca preenche botão nem marca item selecionado.
+- **Branco de volume** (`white-top`, `white-bottom`): degradê vertical de branco a cinza claro, reservado ao que é a ação ou o pegador: a pílula "Gerar" e o polegar do slider, os dois com as mesmas pontas. O texto sobre ele é `bg`.
 
 ### Tertiary
-- **Ok** (`ok`): o ponto de 7px ao lado do nome da placa, indicando motor ligado. Único uso.
-- **Perigo** (`danger`): texto da mensagem de erro, e a origem do fundo dela (16% de `danger` misturado em `bg` por `color-mix`).
+- **Ok** (`ok`): "GPU pronta" no rodapé (texto e ponto de 7px aceso) e "Em uso" na lista de modelos.
+- **Perigo** (`danger`): texto da mensagem de erro e origem do fundo dela (16% de `danger` misturado em `bg` por `color-mix`).
 
 ### Neutral
-- **Fundo** (`bg`): a janela, a barra superior, o trilho e o painel de ajustes. Também é a cor do texto sobre a pílula branca.
-- **Superfície** (`surface-1`, `surface-2`, `surface-3`): três degraus. O primeiro é o palco, o compositor e as opções de formato em repouso. O segundo são os campos, o botão secundário, a base do seletor segmentado e o item atual do trilho. O terceiro é o estado selecionado, o hover do botão secundário e os trilhos do slider e da barra de progresso.
-- **Linha** (`line`, `line-strong`): `line` é a borda do compositor em repouso e o fio de 1px em volta da imagem gerada. `line-strong` está definida e hoje não tem uso.
+- **Preto** (`bg`, `well`, `ambient`, `side-top`, `side-bottom`): `bg` é a janela. `ambient` é a luz de teto: um radial de 120% por 60% ancorado acima do topo, de `ambient` a `bg` em 55%. `well` é o fundo das cavidades e tem o valor de `bg`: nada afunda abaixo de preto puro. `side-top` e `side-bottom` são o degradê vertical da lateral; o rodapé usa `side-bottom` liso. Preto com alfa é toda sombra e todo véu.
+- **Grafite** (`s1`, `s2`, `s3`, `slab-top`, `raised-top`, `raised-bottom`): `s1` é o fundo sob as imagens (cards de estilo, miniaturas) e a base da laje. `slab-top` é o topo da laje. `s2` é a opção de formato em repouso e a pílula principal desabilitada. `s3` é o trilho vazio do slider e da barra de passos e o polegar da barra de rolagem. `raised-top` e `raised-bottom` são as pontas do degradê do relevo, o grafite mais claro do sistema.
+- **Linha** (`line`): branco a 7%. Divisa da lateral, do rodapé e entre linhas de lista (sombra interna de 1px, não borda) e fio em volta de miniaturas. Branco com alfa é também toda aresta de luz e o reflexo (de 4% a 25%, valores em Elevation & Depth), e a 4% é o hover dos itens da lateral.
+- **Texto** (`text`, `text-2`, `text-3`): `text` é conteúdo, títulos, item ativo e o contorno da miniatura selecionada. `text-2` é rótulo de campo, item em repouso, parágrafo de apoio e ação em texto. `text-3` é placeholder, dica, metadado, contagem ao lado do título de página, rodapé e rótulo de grupo na lateral.
 
 ### Named Rules
-**A Regra da Única Cor.** A imagem gerada é a única cor forte da tela. Verde e vermelho só aparecem como status (um ponto, uma mensagem de erro); azul só aparece como foco.
+**A Regra do Laranja Único.** Há um acento, e ele marca estado: foco, progresso, quanto do controle está preenchido, qual opção está escolhida, qual seção está ativa. Na interface construída ele nunca preenche botão nem pinta texto; pinta ícone, fio e trilho. Roxo está fora por decisão do dono.
 
-**A Regra do Degrau.** Selecionado é um degrau de cinza acima, com texto em `text`. Hover também sobe um degrau. Cor nunca indica seleção.
-
-**A Regra do Branco Único.** Só uma pílula branca por tela: a ação que faz o trabalho acontecer. Enquanto gera, ela some e dá lugar ao "Cancelar" em cinza.
+**A Regra do Branco Único.** Uma pílula branca por tela: a ação que faz o trabalho acontecer. Enquanto gera, ela dá lugar ao "Cancelar" em relevo escuro.
 
 ## Typography
 
-**Display Font:** Segoe UI Variable Display (com Segoe UI, system-ui)
-**Body Font:** Segoe UI Variable Text (com Segoe UI, system-ui)
+**Display Font:** Geist (variável, 100 a 900; com Segoe UI, system-ui)
+**Body Font:** Geist (a mesma família em todo o texto)
 
-**Character:** A fonte nativa do Windows nos dois cortes ópticos: o Display para títulos e numerais grandes, o Text para todo o resto. O app parece parte do sistema; o caráter vem do peso 650 e do espaçamento negativo nos tamanhos grandes.
+**Character:** Uma família só, auto-hospedada em `src/renderer/assets/fonts` sob licença OFL, com as alternativas `ss01` e `cv11` ligadas no corpo inteiro. A hierarquia vem do tamanho, de pesos intermediários que só a fonte variável oferece (640, 650, 680) e de espaçamento negativo que aperta conforme o tamanho cresce.
+
+**Decisão do dono (2026-12-10):** Geist foi escolhida explicitamente pelo dono para todo o texto do Frames, no lugar da fonte da plataforma. O aviso de "fonte muito usada" do detector é conhecido e aceito; não é pendência deste sistema.
 
 ### Hierarchy
-- **Display** (650, 88px, 1, -0.04em, tabular): a contagem de passos durante a geração. O total ao lado cai para 28px em `text-3`.
-- **Headline** (650, 28px, 1.15, -0.02em, `text-wrap: balance`): o único título de cada estado do palco ("O que você quer ver?", "Ligando o motor"). Bloco limitado a 30rem, com o parágrafo de apoio em `text-wrap: pretty`.
-- **Prompt** (400, 15px, 1.5): o texto que o usuário escreve no compositor. Um ponto acima do corpo porque é o conteúdo principal.
-- **Body** (400, 14px, 1.45): padrão da interface. Botões usam o mesmo tamanho em peso 600.
-- **Label** (600, 12.5px, `text-2`): rótulos dos campos do painel e ações em texto da legenda. Status da placa e metadados do resultado usam 12.5px em peso 400.
-- **Caption** (400, 12px, `text-3`): dicas abaixo dos campos, aviso e atalho no compositor, linha de log.
-- **Micro** (500, 11px): rótulo dos itens do trilho.
+- **Display** (650, 88px, 1, -0.05em, tabular): o passo atual durante a geração. O total ao lado usa **Display-aside** (28px, -0.02em, `text-3`), que também serve "Carregando o modelo" antes do primeiro passo.
+- **Hero** (650, 52px, 1, -0.045em, até 14ch, `text-wrap: balance`): o título sobre a arte de abertura. Abaixo de 1240px de largura cai para **Hero-narrow** (42px).
+- **Page-title** (640, 32px, -0.035em): título das páginas Histórico, Favoritos e Modelos, com a contagem em 13px `text-3` tabular na mesma linha de base.
+- **Headline** (640, 30px, 1.1, -0.02em, `text-wrap: balance`): título dos avisos de estado (motor ligando, motor não ligou, vídeo indisponível), em bloco centralizado de até 30rem.
+- **Title** (18px): a marca na lateral (680, -0.03em) e o número de espaço livre em disco (650, -0.02em).
+- **Section** (640, 15px, -0.02em): títulos de seção na área de trabalho ("Comece em segundos", "Recentes", "Modelos de imagem", "LoRAs"). O parágrafo sob o título de abertura e o texto dos estados vazios usam 15px em 400.
+- **Prompt** (400, 15.5px, 1.5): o texto que o usuário escreve no compositor.
+- **Body** (400, 14px, 1.45): padrão. Itens da lateral usam 14px em 500; botões e nomes de modelo, 14px em 600. Abas e seletores segmentados usam 13.5px em 600.
+- **Control** (600, 13px): leitura da fila e nome do card de estilo. Em 400: favoritos da lateral, legenda do azulejo, mensagem de erro.
+- **Label** (600, 12.5px): rótulos dos campos em `text-2`, botões pequenos e ação em texto. Em 400: metadados do resultado e apoio ao lado de título de seção.
+- **Caption** (400, 12px, `text-3`): dicas sob os campos, aviso do compositor, metadados do azulejo, rodapé, rótulo do espaço em disco. Em 600 é o rótulo de grupo na lateral ("Favoritos"). O rótulo numérico das opções de formato usa 11.5px.
 
-A marca "Frames" na barra superior usa o corte Display em 650, 15px, -0.01em.
+Parágrafos de apoio nas páginas ficam limitados a 60ch; texto de estado vazio, a 34ch.
 
 ### Named Rules
-**A Regra do Numeral Fixo.** Todo número que muda ou se compara (passos, seed, dimensões, segundos, memória) usa `font-variant-numeric: tabular-nums`, para não dançar enquanto atualiza.
+**A Regra do Numeral Fixo.** Todo número que muda ou se compara (passos, seed, dimensões, segundos, memória, fila, contagens, espaço em disco) usa `font-variant-numeric: tabular-nums`.
 
-**A Regra do Título Único.** O palco mostra um título por vez, e mais nada acima do corpo. Sem subtítulo, sem etiqueta acima do título.
+**A Regra do Aperto Progressivo.** O espaçamento entre letras fecha com o tamanho: 0 no corpo, -0.02em em seção e aviso, -0.035em no título de página, -0.045em no título de abertura, -0.05em na contagem.
 
 ## Layout
 
-Grade fixa de três colunas e duas linhas, ocupando a janela inteira sem rolagem de página: barra superior de 48px atravessando tudo; abaixo, trilho de 76px, área de trabalho flexível e painel de ajustes de 300px. Abaixo de 1120px de largura o painel encolhe para 256px. A barra superior é a região de arrastar da janela e reserva 156px à direita para os botões nativos.
+Grade fixa que ocupa a janela inteira, sem rolagem de página: três linhas (topo de 56px, área flexível, rodapé de 32px) e três colunas (lateral de 224px, área de trabalho flexível, painel de ajustes de 320px). A lateral ocupa topo e meio; o rodapé atravessa tudo. O painel só existe no modo Imagem; nas outras vistas a área de trabalho toma a largura dele. As medidas de topo, lateral e rodapé são custom properties (`--top`, `--side`, `--foot`) porque o processo principal usa as mesmas para encaixar o modo Fluxo, cujo editor de nós não pertence a este sistema.
 
-O trilho troca entre dois modos. Em Criar, a área de trabalho é uma coluna: palco (ocupa o que sobra), tira de histórico (miniaturas de 56px, só quando há mais de um resultado) e compositor fixo embaixo; o painel é uma coluna de campos com rótulo em cima, controle e dica embaixo. Em Nós, a área de trabalho e o painel saem de cena e o editor do motor ocupa esse espaço; só a barra superior e o trilho continuam sendo deste sistema.
+A barra superior é a região de arrastar da janela e reserva 156px à direita para os botões nativos; as abas de modo têm três colunas fixas de 118px. A lateral empilha marca, seções, os quatro favoritos mais recentes (quando existem) e o mostrador de disco no pé, e rola por dentro se faltar altura. A área de trabalho rola na vertical, com 16px entre blocos. O palco tem altura `clamp(300px, 50vh, 620px)`; abaixo dele vêm o compositor, os cards de estilo e os Recentes. O painel de ajustes é uma laje com a altura do próprio conteúdo, alinhada ao topo, com 16px de margem à direita, que rola por dentro se passar da altura disponível.
 
-O ritmo de espaçamento é de base 4: 4, 8, 12, 16, 20, 24. São valores literais no CSS, sem custom properties. Usos recorrentes: 4 entre itens do trilho; 8 entre rótulo e controle e entre miniaturas; 12 entre palco, histórico e compositor; 16 na barra superior; 20 nas margens internas do resultado e do painel; 24 no bloco de aviso. Entre campos do painel o respiro é de 22px, entre itens da legenda 18px, e a barra de progresso fica recuada 28px das bordas do palco. Paddings internos de controles usam ajustes ópticos (10px 12px nos campos, 9px 20px nos botões).
+Há três grades de imagem. Cards de estilo: seis colunas iguais em proporção 5:4. Recentes: preenchimento automático com colunas de no mínimo 150px, proporção 4:3. Histórico e Favoritos: azulejos com colunas de no mínimo 280px e 16px de intervalo, cada imagem na proporção real. As duas primeiras usam 10px de intervalo. A lista de modelos tem largura máxima de 720px.
+
+Dois pontos de quebra. Abaixo de 1400px os cards de estilo passam a três colunas em 16:9. Abaixo de 1240px a coluna do painel encolhe para 280px e o título de abertura cai para 42px.
+
+O ritmo de espaçamento é de base 4 (4, 8, 12, 16, 20), em valores literais no CSS. Usos recorrentes: 4 entre itens da lateral e de margem interna dos trilhos; 8 entre rótulo e controle, entre botões do resultado e dentro do azulejo; 12 entre ícone e texto e sob títulos de seção; 16 nas margens e entre blocos da área de trabalho; 20 entre blocos da lateral e entre itens do rodapé. Passos ópticos frequentes e deliberados: 10 de margem interna da laje do compositor e entre cards e miniaturas, 14 entre miniatura e texto em linha de lista, e 22 entre campos do painel. A arte de abertura respira 40px 44px; a barra de passos fica a 28px das laterais e 22px da base do palco.
 
 ## Elevation & Depth
 
-A interface é plana: a profundidade vem de quatro degraus de tom (`bg`, `surface-1`, `surface-2`, `surface-3`), e quanto mais interativo ou mais selecionado, mais claro. Nenhum contêiner, campo ou botão tem sombra, e não há desfoque de fundo. A exceção é o conteúdo: a imagem gerada é o único objeto que flutua sobre o palco.
+O sistema é de relevo por luz. Cada material se define pela face (degradê vertical, mais claro em cima), pelas arestas (fio iluminado no topo, contorno fino em volta) e, no relevo, por um reflexo e uma sombra projetada curta. Toda aresta e todo reflexo é branco com alfa; toda sombra é preto com alfa. Cor em sombra só existe como brilho de emissão: o que está aceso (progresso, estado pronto, opção escolhida, foco do prompt) irradia a própria cor.
 
 ### Shadow Vocabulary
-- **Imagem gerada** (`box-shadow: 0 0 0 1px var(--line), 0 24px 60px rgb(0 0 0 / 0.5)`): fio de 1px que segura a borda de imagens escuras, mais uma sombra larga e difusa que solta a imagem do palco.
-- **Polegar do slider** (`box-shadow: 0 2px 6px rgb(0 0 0 / 0.5)`): destaca o círculo branco sobre o trilho.
+- **Relevo** (`--raised` + `--raised-shadow`): face `linear-gradient(180deg, #2c2c33 0%, #17171a 100%)` com `box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), inset 0 -1px 0 rgb(0 0 0 / 0.6), inset 0 0 0 1px rgb(255 255 255 / 0.06), 0 6px 16px rgb(0 0 0 / 0.5)`: aresta iluminada em cima, aresta escura embaixo, fio de 6% em volta e sombra projetada curta. Sempre com o reflexo por cima da face. Para o que se aperta e para o que está ativo: botões, item atual da lateral, peça deslizante dos seletores, formato selecionado, card do modelo.
+- **Reflexo** (`--sheen`: `linear-gradient(180deg, rgb(255 255 255 / 0.1) 0%, rgb(255 255 255 / 0) 42%)`): luz de cima refletida. Vai sobre toda face em relevo (`background: var(--sheen), var(--raised)`) e sobre o vidro dos cards de estilo.
+- **Laje** (`--slab` + `--slab-shadow`): face `linear-gradient(180deg, #16161a 0%, #0b0b0d 60%)` com `box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.11), inset 0 0 0 1px rgb(255 255 255 / 0.05)`. O plano de trabalho: palco, compositor, painel de ajustes, listas de modelos, azulejos, estados vazios e mostrador de disco. Sem reflexo e sem sombra projetada.
+- **Cavidade** (`--well` + `--well-shadow`): fundo `#000000` com `box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.9), inset 0 0 0 1px rgb(255 255 255 / 0.07)`. Para o que se preenche ou onde uma peça corre: campo do prompt, campos e seletor do painel, trilho dos seletores segmentados, aviso de lista vazia dentro do painel. Fica dentro de uma laje; o trilho de abas do topo é a única cavidade direto sobre o fundo.
+- **Tecla** (`background: var(--s2)`; `box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08)`): a opção de formato em repouso, apoiada na laje.
+- **Pílula branca** (`background: linear-gradient(180deg, #ffffff 0%, #d9d9de 100%)`; `box-shadow: inset 0 1px 0 #fff, inset 0 -2px 0 rgb(0 0 0 / 0.14), 0 8px 26px rgb(255 255 255 / 0.12), 0 8px 22px rgb(0 0 0 / 0.6)`): a ação principal. Luz em cima, quina escura de 2px embaixo, halo branco suave e sombra projetada.
+- **Polegar do slider** (`background: linear-gradient(180deg, #ffffff, #d9d9de)`; `box-shadow: 0 2px 6px rgb(0 0 0 / 0.7), 0 0 0 3px rgb(255 106 26 / 0.15)`): o mesmo branco de volume em um círculo de 18px, com anel laranja tênue.
+- **Card de imagem** (`box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08), 0 10px 24px rgb(0 0 0 / 0.6)`; por cima, vidro com `background: var(--sheen), linear-gradient(0deg, rgb(0 0 0 / 0.85) 0%, transparent 55%)` e `box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), inset 0 0 0 1px rgb(255 255 255 / 0.08)`): cards de estilo. O véu da base dá leitura ao nome; a aresta de 25% é a mais forte do sistema.
+- **Imagem gerada** (`box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 30px 70px rgb(0 0 0 / 0.8)`): a sombra mais larga, sobre a laje do palco.
+- **Fio de imagem pequena** (`box-shadow: 0 0 0 1px var(--line)`, ou branco a 8% sobre relevo): miniaturas de Recentes, de favoritos, de modelo.
+- **Fio de foco e de seleção** (`0 0 0 1px var(--accent)`, somado à sombra do material): campo em foco e formato selecionado.
+- **Divisa** (`inset -1px 0 0 var(--line)` na lateral, `inset 0 1px 0 var(--line)` no rodapé e entre linhas de lista): separa sem usar borda.
+
+### Brilho de emissão
+Sombra sem deslocamento, na cor de quem emite. São cinco, todos em estado aceso:
+- **Barra de passos** (`0 0 12px rgb(255 106 26 / 0.8)`), sobre o degradê `linear-gradient(90deg, #ff8a3d, var(--accent))`.
+- **Ponto de GPU pronta** (`0 0 8px rgb(53 208 127 / 0.7)`).
+- **Card de estilo escolhido** (`0 0 0 2px var(--accent), 0 12px 30px rgb(255 106 26 / 0.18)`).
+- **Campo do prompt em foco** (`0 0 24px rgb(255 106 26 / 0.12)`, somado ao fio de foco).
+- **Halo da pílula branca** (`0 8px 26px rgb(255 255 255 / 0.12)`).
+
+### Luz ambiente e véus sobre imagem
+- **Teto** (`radial-gradient(120% 60% at 50% -10%, #121216 0%, var(--bg) 55%)` no corpo): dá chão e teto ao preto.
+- **Arte de abertura no palco**: dois véus de preto, `linear-gradient(90deg, rgb(0 0 0 / 0.85) 0%, transparent 60%)` e `linear-gradient(0deg, rgb(0 0 0 / 0.7) 0%, transparent 50%)`, para o título ler à esquerda e embaixo.
+- **Arte de abertura como fundo de estado** (avisos e estados vazios): a mesma imagem a 30% ou 35% de opacidade, recortada por `mask-image: radial-gradient(ellipse at 50% 50%, #000 10%, transparent 70%)` (75% nos estados vazios).
+- **Cápsula de vidro escuro** (`background: rgb(0 0 0 / 0.55)`; `backdrop-filter: blur(18px)`; `box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), inset 0 0 0 1px rgb(255 255 255 / 0.06)`): a única superfície translúcida. Existe para a contagem de passos ler sobre a prévia ao vivo, que é uma imagem que muda a cada passo.
 
 ### Named Rules
-**A Regra do Tom.** Para separar ou levantar parte da interface, suba um degrau de cinza. Sombra é reservada à imagem gerada; linha divisória não é ferramenta deste sistema.
+**A Regra dos Três Materiais.** Relevo para o que se aperta ou está ativo; laje para o plano de trabalho; cavidade para o que se preenche. A ordem de claridade é fixa: relevo acima da laje, laje acima do fundo, cavidade em preto puro.
+
+**A Regra da Luz de Cima.** Aresta clara e reflexo ficam na parte de cima, aresta escura e sombra embaixo; na cavidade, a sombra interna cai do topo; a luz ambiente vem do teto. Nenhuma peça inverte essa direção.
+
+**A Regra do Aceso.** Brilho colorido só sai do que está em estado aceso e na cor desse estado. Peça em repouso não brilha.
 
 ## Shapes
 
-Cantos generosos em três passos mais a pílula. Grande (20px) para os dois contêineres principais, palco e compositor. Médio (14px) para os itens do trilho e para a imagem gerada. Pequeno (10px) para campos, opções de formato, miniaturas e a mensagem de erro. Pílula (99px) para tudo que se aperta para agir ou alternar e para as duas barras: botões, seletor segmentado, trilho do slider, barra de progresso. Círculo perfeito para o ponto de status e o polegar do slider.
+Cantos generosos em três passos mais a pílula, e dois passos pequenos para objetos pequenos. Grande (22px) para as lajes: palco, compositor, painel, listas, azulejos, estados vazios, avisos e a cápsula da contagem. Médio (14px) para itens da lateral, trilho dos seletores, campo do prompt, cards de estilo, card do modelo, miniaturas de Recentes, imagens dentro de palco e azulejo, e mostrador de disco. Pequeno (10px) para campos, peça deslizante, opções de formato, botão de ícone, favoritos da lateral, miniaturas de modelo e a mensagem de erro. Mínimo (8px) para a miniatura de 34px dos favoritos. Glifo (3px) para o retângulo de proporção nas opções de formato. Pílula (99px) para botões, barra de passos, trilho do slider e polegar da barra de rolagem. Círculo para o ponto de status e o polegar do slider. O raio diminui a cada nível de encaixe.
 
-Borda quase não existe: só o compositor tem uma linha de 1px. Os ícones são traço de 1.5px em caixa de 20px, pontas e junções arredondadas, na cor do texto; a seta do seletor de modelo segue o mesmo traço em 12px. Os glifos de formato são retângulos de contorno 1.5px com canto de 3px (30% do raio pequeno), desenhados na proporção real de cada formato.
+Não há borda desenhada: contornos são sombras de 1px (`line`, aresta de luz ou `accent`). Ícones são SVG de traço 1.5px com pontas e junções arredondadas, desenhados em caixa de 20 e exibidos em 18px (15px nos botões pequenos, 14px em marcas e setas), na cor do texto. Dois ícones são preenchidos: o de tocar na pílula branca e a estrela de favorita, esta em `accent`. A marca são três quadrados arredondados empilhados em diagonal (26px), os dois de trás em branco a 35% e 65% e o da frente com contorno `accent`.
 
 ## Components
 
-Controles calmos e táteis: preenchimento por tom, sem contorno, resposta rápida.
+Controles com peso físico: o que se aperta tem volume e reflexo, o que se preenche tem fundo, e os dois ficam apoiados em uma laje.
 
 ### Buttons
-- **Shape:** pílula (99px), texto de 14px em peso 600.
-- **Primary:** fundo `text`, texto `bg`, padding 9px 26px. Hover vai a branco puro. Desabilitado cai para `surface-2` com texto `text-3`.
-- **Secondary:** fundo `surface-2`, texto `text`, padding 9px 20px. Hover sobe para `surface-3`. Usado em "Cancelar", "Tentar de novo" e "Voltar para imagem".
-- **Ação em texto:** sem fundo, 12.5px em peso 600, `text-2` que passa a `text` no hover. Usada nas ações da legenda do resultado ("Usar seed", "Copiar", "Mostrar na pasta").
-- **Hover / Focus:** ao pressionar, as pílulas encolhem para 97% (`scale(0.97)`). Foco do teclado com anel `accent` de 2px afastado 2px.
+- **Shape:** pílula (99px), 14px em peso 600, ícone à esquerda com 8px de intervalo, texto em uma linha.
+- **Primary:** pílula branca (ver Elevation & Depth), texto `bg`, ícone de tocar preenchido, padding 9px 30px 9px 26px. Hover clareia 5% (`brightness(1.05)`). Desabilitada: `s2` liso, contorno `line`, texto `text-3`, sem volume nem halo.
+- **Em relevo:** relevo com reflexo, texto `text`, padding 9px 18px. Hover clareia 25% (`brightness(1.25)`). Usada em "Cancelar", "Tentar de novo", "Ir para imagem", "Abrir pasta de modelos".
+- **Em relevo, pequena:** o mesmo botão em 12.5px, padding 6px 12px, ícone de 15px a 6px do texto. Ações do resultado ("Favoritar", "Usar seed", "Copiar imagem", "Mostrar na pasta"), "Usar" na lista de modelos, "Abrir pasta" no painel. Quando é um alternador ligado (favorita), o ícone fica preenchido em `accent`.
+- **De ícone:** relevo quadrado de 42px de largura com canto de 10px, ao lado de um campo ("Sortear seed"). Tem rótulo acessível e dica.
+- **Ação em texto:** sem fundo, 12.5px em 600, `text-2` que passa a `text` no hover. Só "Ver tudo" em Recentes.
+- **Hover / Focus:** ao pressionar, os botões descem 1px e encolhem para 98%. Foco do teclado com anel `accent` de 2px afastado 2px, em todo elemento focável.
 
-### Segmented control
-- **Style:** trilho em pílula `surface-2` com 3px de padding; cada opção é uma pílula de 13px em peso 500, padding 5px 14px, texto `text-2`.
-- **State:** a opção ativa ganha fundo `surface-3` e texto `text`.
+### Chips
+- **Leitura da fila:** texto plano à direita da barra superior, sem material: ícone e "Fila" em `text-2` (13px, 600), contagem em `text` tabular. Não é clicável, por isso não tem relevo.
 
 ### Cards / Containers
-- **Palco:** `surface-1`, canto de 20px, sem borda, conteúdo centralizado e recortado.
-- **Resultado:** a imagem ocupa o palco com margem de 20px, canto de 14px, fio e sombra (ver Elevation & Depth). Abaixo, uma legenda centralizada em uma linha: metadados em `text-3` tabular (dimensões, passos, seed, segundos) seguidos das ações em texto, com 18px entre os itens.
-- **Compositor:** `surface-1`, canto de 20px, borda de 1px `line` que passa a `accent` quando o foco está dentro, padding 14px 14px 12px 18px. Em cima o texto do prompt; embaixo uma linha com seletor segmentado, aviso e atalho em `text-3` (cortado com reticências se faltar espaço) e o botão de ação à direita.
+- **Palco:** laje com canto de 22px, conteúdo recortado. Mostra um de três estados: arte de abertura com título, geração em andamento ou resultado.
+- **Resultado:** imagem contida no palco, canto de 14px, sombra de imagem gerada. Abaixo, em linha centralizada que quebra se faltar largura: metadados em `text-3` tabular (dimensões, passos, seed, segundos) e os botões pequenos em relevo, com 8px entre eles.
+- **Card de estilo:** botão com a capa em tela cheia, canto de 14px, vidro com reflexo e véu na base, nome em 13px 600 no pé. Hover: sobe 3px e a capa amplia 6%. Escolhido: anel `accent` de 2px com brilho e uma marca de visto em `accent` antes do nome. Desabilitado enquanto gera: 60% de opacidade. Com o campo do prompt vazio, escolher um card preenche um exemplo pronto; o aviso do compositor passa a dizer o que o estilo acrescenta.
+- **Miniatura (Recentes):** botão 4:3, canto de 14px, fundo `s1`, fio `line`. Hover sobe 2px. Selecionada: contorno de 2px em `text`, afastado 2px.
+- **Azulejo (Histórico e Favoritos):** botão em laje, canto de 22px, padding 8px 8px 12px. Imagem na proporção real com canto de 14px; abaixo, o prompt em 13px cortado em duas linhas e os metadados em 12px `text-3` tabular. Hover sobe 2px.
+- **Lista de modelos:** uma laje única (canto de 22px, padding 4px 16px) com linhas de 12px de respiro separadas por divisa `line`. Cada linha: miniatura de 44px com canto de 10px (ou ícone em `text-3` para LoRA), nome em 600 com reticências e, à direita, "Em uso" em `ok` com visto, "Instalado" em `text-3` ou o botão pequeno "Usar".
+- **Estado vazio:** laje de no mínimo 360px com a arte de abertura esmaecida ao fundo e uma frase centralizada de 15px em `text-2`.
+- **Aviso de estado:** bloco centralizado, sem material, com Headline, parágrafo e botão em relevo; nos avisos de espera a arte de abertura esmaecida fica ao fundo.
+- **Painel de ajustes:** laje com canto de 22px e padding 12px 14px 20px; dentro, o seletor Básico e Avançado e os campos, com 22px entre eles.
+- **Mostrador de disco:** laje com canto de 14px no pé da lateral; rótulo de 12px em `text-3` sobre o número em Title.
 
 ### Inputs / Fields
-- **Style:** fundo `surface-2`, canto de 10px, padding 10px 12px, borda de 1px transparente. Rótulo de 12.5px em peso 600 acima, com o valor atual alinhado à direita quando existe; dica de 12px em `text-3` abaixo.
-- **Focus:** a borda passa a `accent`.
-- **Disabled:** 50% de opacidade. O painel inteiro trava enquanto gera e enquanto o modo Vídeo está escolhido.
-- **Seletor:** mesma caixa dos campos, com seta própria de 12px a 12px da borda direita no lugar da seta nativa.
-- **Slider:** trilho de 4px em `surface-3`, preenchido em `text` até a posição do valor; polegar branco de 18px.
+- **Style:** cavidade, canto de 10px, padding 11px 12px, sem borda. Rótulo de 12.5px em 600 acima, com o valor atual em `text` tabular alinhado à direita quando existe; dica de 12px em `text-3` abaixo.
+- **Focus:** fio `accent` de 1px somado à sombra da cavidade.
+- **Disabled:** 50% de opacidade. O painel trava enquanto gera.
+- **Seletor:** a mesma cavidade, com seta própria de 12px em traço 1.5px a 12px da borda direita.
+- **Card do modelo:** peça em relevo com reflexo (canto de 14px, padding 8px 14px 8px 8px): miniatura de 52px com canto de 10px, nome em 600 e "Imagem · instalado" em 12px `text-3`, seta à direita. A lista nativa fica invisível por cima do card inteiro, então teclado e leitor de tela funcionam; o foco desenha o anel `accent` em volta do card.
+- **Slider:** trilho de 4px em `s3`, preenchido em `accent` até o valor; polegar de branco de volume, 18px, com anel laranja tênue.
+- **Campo com ação:** campo e botão de ícone lado a lado, 8px entre eles.
+- **Vazio em linha:** cavidade com uma frase em 12px `text-3` e um botão pequeno à direita ("Nenhum LoRA instalado").
+- **Compositor:** laje com canto de 22px e 10px de padding. Em cima, o campo do prompt em cavidade (canto de 14px, padding 14px 16px), que em foco recebe o fio `accent` e um brilho laranja tênue; embaixo, sobre a própria laje, uma linha com o aviso em `text-3` (cortado com reticências se faltar espaço) e o botão de ação à direita.
 
 ### Navigation
-- **Trilho:** dois modos empilhados, Criar e Nós, cada um com ícone de 20px sobre rótulo de 11px em peso 500, canto de 14px, texto `text-2`. Hover: fundo `surface-1` e texto `text`. Atual: fundo `surface-2` e texto `text`. Desabilitado: 40% de opacidade.
+- **Lateral:** fundo em degradê `side-top` a `side-bottom`. Itens em linha, ícone de 18px e rótulo de 14px em 500, canto de 14px, padding 10px 12px, `text-2`. Hover: branco a 4% e `text`. Atual: relevo com reflexo, `text`, ícone em `accent`. "Início" continua atual nos modos Vídeo e Fluxo.
+- **Favoritos na lateral:** rótulo de grupo em 12px 600 `text-3`, depois até quatro linhas com miniatura de 34px (canto de 8px, fio `line`) e o prompt em 13px `text-2` cortado com reticências. Hover: branco a 4% e `text`.
+- **Seletor segmentado:** cavidade com canto de 14px e 4px de padding, dividida em colunas iguais; uma única peça em relevo com reflexo (canto de 10px) desliza até a opção ativa em 0.45s. Opções em 13.5px 600, padding 8px 12px, `text-2`; a ativa em `text`. Desabilitada: 40% de opacidade. Usos: modo no topo (três colunas de 118px, com ícone; a peça some quando a tela atual não é um modo), nível dos ajustes, qualidade e quantidade no painel.
+- **Rodapé de estado:** faixa de 32px em `side-bottom`, 12px tabular em `text-3`; "GPU pronta" em `ok` com ponto aceso, placa, memória em uso e, à direita, imagens concluídas e versão.
 
 ### Opções de formato
-Cinco botões em grade, cada um com o glifo da proporção sobre o rótulo numérico (11.5px tabular). Repouso em `surface-1` com `text-2`; selecionado em `surface-3` com `text`.
+Cinco botões em grade com 6px de intervalo, cada um com o glifo da proporção (contorno de 1.5px, canto de 3px) sobre o rótulo numérico tabular. Repouso: tecla em `s2` com aresta de luz e `text-2`. Selecionado: relevo com reflexo, `text` e fio `accent` de 1px.
 
-### Tira de histórico
-Miniaturas quadradas de 56px, canto de 10px, a 55% de opacidade. Hover e selecionada vão a 100%; a selecionada ganha contorno de 2px em `text`, afastado 1px.
-
-### Contagem de passos (assinatura)
-Durante a geração o palco esvazia e mostra o passo atual em Display de 88px, o total ao lado em 28px `text-3` e, abaixo, "passos" com o tempo decorrido em segundos. Uma barra em pílula de 4px, recuada 28px das laterais e da base do palco, com trilho `surface-3` e preenchimento `text`, acompanha o avanço. Antes do primeiro passo, o numeral dá lugar ao texto "Carregando o modelo" em 28px.
+### Geração em andamento (assinatura)
+Enquanto gera, o palco mostra a prévia ao vivo da imagem (contida, canto de 14px, 85% de opacidade e saturação a 90%) e, centralizada por cima, a cápsula de vidro escuro com o passo atual em Display de 88px, o total ao lado em 28px `text-3` e, abaixo, "passos" com o tempo decorrido. Cada passo novo entra subindo 6px. Na base do palco, uma barra em pílula de 4px com trilho `s3` e preenchimento em degradê laranja aceso acompanha o avanço. Antes do primeiro passo, o numeral dá lugar a "Carregando o modelo" em 28px.
 
 ### Mensagem de erro
 Faixa ancorada na base do palco, a 16px das bordas: canto de 10px, padding 10px 14px, texto `danger` de 13px sobre o fundo derivado de `danger`. Texto selecionável.
 
+### Superfícies do navegador
+Seleção de texto em `accent` a 35%, cursor em `accent`, barra de rolagem de 10px com polegar `s3` em pílula. Texto da interface não é selecionável, exceto mensagens de erro e metadados do resultado.
+
 ### Movimento
-- **Curva única:** `cubic-bezier(0.16, 1, 0.3, 1)` (token `--ease`), desaceleração longa e sem ultrapassar o alvo.
-- **Estado (0.2s):** fundo, cor, borda e opacidade em hover, seleção e foco.
+- **Curva única:** `cubic-bezier(0.16, 1, 0.3, 1)` (token `--ease`), desaceleração longa, sem ultrapassar o alvo.
+- **Estado (0.2s a 0.25s):** cor, fundo, sombra, brilho e a pressão dos botões.
+- **Troca de tela (0.28s):** View Transitions do navegador ao mudar de seção, abrir um resultado ou voltar ao início; cruzamento simples da área inteira.
+- **Elevação de imagem (0.3s a 0.35s):** miniatura e azulejo sobem 2px, card de estilo sobe 3px; a capa do card amplia em 0.6s.
+- **Passo (0.35s):** o numeral da contagem entra de 40% de opacidade e 6px abaixo.
 - **Progresso (0.4s):** largura da barra de passos.
-- **Revelação (0.7s):** a imagem nova entra saindo de desfoque de 14px e escala 1.015. É o único movimento de entrada do app.
-- **Movimento reduzido:** com `prefers-reduced-motion`, todas as animações e transições são desligadas.
+- **Peça deslizante (0.45s):** a peça em relevo dos seletores segmentados.
+- **Revelação (0.7s na imagem gerada, 1s na arte de abertura):** a imagem entra saindo de desfoque de 14px e escala 1.015.
+- **Movimento reduzido:** com `prefers-reduced-motion`, animações e transições são desligadas e a troca de tela acontece sem transição.
 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** separar áreas da interface subindo um degrau de tom (`bg`, `surface-1`, `surface-2`, `surface-3`).
-- **Do** marcar seleção com `surface-3` e texto `text`.
+- **Do** usar `--raised` com `--raised-shadow` e `--sheen` no que se aperta ou está ativo, `--slab` com `--slab-shadow` no plano de trabalho, e `--well` com `--well-shadow` no que se preenche.
+- **Do** apoiar cavidades e peças em relevo em uma laje; a cavidade é preto puro e precisa de algo mais claro em volta para aparecer.
+- **Do** manter aresta de luz e reflexo em cima e a aresta escura embaixo em toda peça.
+- **Do** escrever sombra como preto com alfa e luz como branco com alfa, reaproveitando os valores listados em Elevation & Depth.
+- **Do** reduzir o raio a cada nível de encaixe: 22px na laje, 14px ou 10px no que está dentro, 8px em miniatura pequena.
 - **Do** manter uma única pílula branca por tela, na ação principal.
-- **Do** usar `accent` na borda de todo campo em foco, inclusive o compositor.
+- **Do** usar `accent` para foco, progresso, preenchimento de controle, opção escolhida e ícone do item ativo.
+- **Do** usar um seletor segmentado com peça deslizante para escolha entre duas a quatro opções curtas.
+- **Do** deixar sem material o que só se lê (fila, rodapé, metadados).
+- **Do** usar imagens geradas pelo motor do Frames como capa e arte, com a origem registrada em JSON ao lado do arquivo.
 - **Do** usar `tabular-nums` em todo número que atualiza ou se compara.
-- **Do** usar a curva `--ease` com 0.2s para mudança de estado.
-- **Do** usar pílula para o que se aperta e canto de 10px para o que se preenche.
+- **Do** usar a curva `--ease` em todo movimento e desligar tudo em `prefers-reduced-motion`.
+- **Do** desenhar contorno e divisa com sombra de 1px (`line` ou `accent`), como o resto do sistema.
 - **Do** derivar tons de status dos tokens (`color-mix` com `bg`) em vez de escrever um hex novo.
-- **Do** respeitar `prefers-reduced-motion` desligando animação e transição.
+- **Do** mostrar só números reais, vindos do motor ou do disco.
 
 ### Don't:
-- **Don't** usar `accent` como preenchimento de botão ou como marca de selecionado; ele é só foco, cursor e seleção de texto.
-- **Don't** colocar sombra em contêiner, campo ou botão; sombra é da imagem gerada e do polegar do slider.
-- **Don't** introduzir cor nova na interface; cor forte é a da imagem, e `ok` e `danger` são só status.
+- **Don't** usar roxo nem gradiente de duas cores; o único degradê colorido é o laranja sobre laranja da barra de passos.
+- **Don't** introduzir um segundo acento; laranja, `ok` e `danger` são toda a cor da interface.
+- **Don't** usar `accent` como fundo de botão ou cor de texto.
+- **Don't** dar brilho colorido a peça em repouso; brilho é de estado aceso e na cor do estado.
+- **Don't** usar superfície translúcida com desfoque fora de texto sobre imagem ao vivo; painéis, cards e barras são opacos.
+- **Don't** inverter a luz (aresta clara embaixo, escura em cima) nem dar relevo ao que se preenche.
 - **Don't** usar curva com quique ou que ultrapasse o alvo.
-- **Don't** empilhar mais de um título no palco.
+- **Don't** trocar a família tipográfica nem misturar uma segunda; Geist é decisão do dono.

@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { videoPrompt } from '../src/engine/video.mjs'
+
+// Fluxo pronto real do Wan 2.2 5B e o catálogo real do motor (recorte).
+const info = JSON.parse(readFileSync(new URL('./fixtures/catalog.json', import.meta.url), 'utf8'))
+const template = JSON.parse(readFileSync(new URL('./fixtures/comfy/video_wan2_2_5B_ti2v.json', import.meta.url), 'utf8'))
+const find = (prompt, type) => Object.values(prompt).find(n => n.class_type === type)
+
+test('texto para vídeo: prompt, tamanho, duração, seed e nome do arquivo', () => {
+  const { prompt, width, height, seconds } = videoPrompt(template, info, { prompt: 'a fox running', format: '9:16', quality: 'draft', seconds: 3, seed: 7 })
+  const latent = find(prompt, 'Wan22ImageToVideoLatent')
+  assert.deepEqual([latent.inputs.width, latent.inputs.height, latent.inputs.length], [480, 832, 73])
+  assert.deepEqual([width, height, seconds], [480, 832, 3])
+  assert.equal('start_image' in latent.inputs, false)
+  assert.equal(find(prompt, 'KSampler').inputs.seed, 7)
+  assert.equal(find(prompt, 'SaveVideo').inputs.filename_prefix, 'Frames_video')
+  const texts = Object.values(prompt).filter(n => n.class_type === 'CLIPTextEncode').map(n => n.inputs.text)
+  assert.ok(texts.includes('a fox running'))
+  assert.equal(JSON.stringify(prompt).includes('ComfyUI'), false)
+})
+
+test('o negativo do usuário substitui o do fluxo; vazio mantém o padrão do modelo', () => {
+  const negOf = p => {
+    const ks = find(p, 'KSampler')
+    return p[ks.inputs.negative[0]].inputs.text
+  }
+  assert.equal(negOf(videoPrompt(template, info, { prompt: 'x', negative: 'blurry', seed: 1 }).prompt), 'blurry')
+  assert.notEqual(negOf(videoPrompt(template, info, { prompt: 'x', negative: ' ', seed: 1 }).prompt), ' ')
+})
+
+test('imagem para vídeo: a imagem enviada entra como quadro inicial', () => {
+  const { prompt } = videoPrompt(template, info, { prompt: 'x', seed: 1, image: 'foto.png' })
+  assert.deepEqual(prompt.frames_start, { class_type: 'LoadImage', inputs: { image: 'foto.png' } })
+  assert.deepEqual(find(prompt, 'Wan22ImageToVideoLatent').inputs.start_image, ['frames_start', 0])
+})
+
+test('duração fica entre 1 e 5 segundos', () => {
+  const len = s => find(videoPrompt(template, info, { prompt: 'x', seed: 1, seconds: s }).prompt, 'Wan22ImageToVideoLatent').inputs.length
+  assert.equal(len(0), 25)
+  assert.equal(len(99), 121)
+})

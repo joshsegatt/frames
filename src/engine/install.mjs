@@ -2,13 +2,20 @@
 // Instala o motor (ComfyUI, GPL-3) intacto numa pasta de dados do Frames.
 // Roda pelo app (import) ou pelo terminal: `npm run engine:install`.
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { pathToFileURL } from 'node:url'
 
 export const ENGINE_TAG = 'v0.48.0'
 const ENGINE_REPO = 'https://github.com/Comfy-Org/ComfyUI.git'
+// Sem git no PC: o mesmo código, como zip da versão fixada.
+const ENGINE_ZIP = `https://github.com/Comfy-Org/ComfyUI/archive/refs/tags/${ENGINE_TAG}.zip`
+// Sem uv no PC: o uv oficial, versão fixada (instala o Python e as bibliotecas do motor).
+export const UV_VERSION = '0.11.7'
+const UV_ZIP = `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-pc-windows-msvc.zip`
 
 // Tabela do docs/installation.md do ComfyUI (ROCm 10 no Windows).
 /** @type {[RegExp, string][]} */
@@ -76,10 +83,75 @@ export const enginePaths = home => {
   }
 }
 
-/** @param {string} home */
+/**
+ * Versão do motor lida do código dele (comfyui_version.py), no formato da tag ("v0.48.0"); null se não houver código.
+ * @param {string} dir
+ */
+export function engineVersion(dir) {
+  const file = path.join(dir, 'comfyui_version.py')
+  if (!existsSync(file)) return null
+  const m = /__version__\s*=\s*["']([^"']+)["']/.exec(readFileSync(file, 'utf8'))
+  return m ? `v${m[1]}` : null
+}
+
+/** Pronto quando o marcador E o código do motor batem com a versão pedida. @param {string} home */
 export const isInstalled = home => {
-  const { marker } = enginePaths(home)
-  return existsSync(marker) && readFileSync(marker, 'utf8') === ENGINE_TAG
+  const { engine, marker } = enginePaths(home)
+  return existsSync(marker) && readFileSync(marker, 'utf8') === ENGINE_TAG && engineVersion(engine) === ENGINE_TAG
+}
+
+/** Versão que já foi tentada e não ligou neste PC (gravada ao voltar para a anterior). @param {string} engine */
+const failedFile = engine => `${engine}.failed-version`
+
+/**
+ * O que a instalação precisa fazer: nada, continuar a mesma versão, instalar do zero ou trocar de versão.
+ * 'held': esta versão já falhou aqui e a anterior está instalada; fica nela até sair uma versão nova.
+ * @param {string} home @returns {'ready' | 'resume' | 'fresh' | 'upgrade' | 'held'}
+ */
+export function installPlan(home) {
+  if (isInstalled(home)) return 'ready'
+  const { engine, marker } = enginePaths(home)
+  const current = engineVersion(engine)
+  if (!current) return 'fresh'
+  if (current === ENGINE_TAG) return 'resume'
+  const failed = existsSync(failedFile(engine)) && readFileSync(failedFile(engine), 'utf8') === ENGINE_TAG
+  const ok = existsSync(marker) && readFileSync(marker, 'utf8') === current
+  return failed && ok ? 'held' : 'upgrade'
+}
+
+/**
+ * Troca para a versão preparada em <engine>.next, guardando a atual em <engine>.old para voltar se precisar.
+ * @param {string} home
+ */
+export function activateStaged(home) {
+  const { engine } = enginePaths(home)
+  const next = `${engine}.next`
+  const old = `${engine}.old`
+  if (engineVersion(next) !== ENGINE_TAG) throw new Error('A versão nova do motor não ficou pronta; a atual foi mantida.')
+  rmSync(old, { recursive: true, force: true })
+  if (existsSync(engine)) renameSync(engine, old)
+  renameSync(next, engine)
+}
+
+/**
+ * Volta para a versão anterior (quando a nova não liga). Devolve true se havia para onde voltar.
+ * @param {string} home
+ */
+export function rollbackEngine(home) {
+  const { engine } = enginePaths(home)
+  const old = `${engine}.old`
+  if (!existsSync(path.join(old, 'main.py'))) return false
+  const failed = `${engine}.failed`
+  const bad = engineVersion(engine)
+  rmSync(failed, { recursive: true, force: true })
+  if (existsSync(engine)) renameSync(engine, failed)
+  renameSync(old, engine)
+  const version = engineVersion(engine)
+  if (version) writeFileSync(path.join(engine, '.frames-installed'), version)
+  // Sem isso, a próxima abertura tentaria a mesma versão de novo (e falharia de novo).
+  if (bad) writeFileSync(failedFile(engine), bad)
+  rmSync(failed, { recursive: true, force: true }) // a versão que falhou ocupa GB e não volta mais
+  return true
 }
 
 /**
@@ -101,29 +173,105 @@ function run(cmd, args, { log, env }) {
   })
 }
 
+/** O comando existe no PC? @param {string} cmd */
+const has = cmd =>
+  new Promise(resolve => {
+    const child = spawn(cmd, ['--version'], { windowsHide: true, stdio: 'ignore' })
+    child.on('error', () => resolve(false))
+    child.on('close', code => resolve(code === 0))
+  })
+
+// O tar do Windows (bsdtar) abre zip; o do Git, que às vezes vem antes no PATH, não.
+const tar = () => (process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar')
+
+/** @param {string} url @param {string} file @param {(line: string) => void} log */
+async function fetchTo(url, file, log) {
+  log(`Baixando ${url}`)
+  const res = await fetch(url, { redirect: 'follow' })
+  if (!res.ok || !res.body) throw new Error(`Não consegui baixar ${url} (${res.status}).`)
+  await pipeline(Readable.fromWeb(/** @type {any} */ (res.body)), createWriteStream(file))
+}
+
+/**
+ * Caminho do uv: o do PC, ou o que o Frames baixa para <home>/tools.
+ * @param {string} home @param {(line: string) => void} log @param {{ preferDownload?: boolean }} [opts]
+ */
+export async function ensureUv(home, log, { preferDownload = false } = {}) {
+  if (!preferDownload && (await has('uv'))) return 'uv'
+  const dir = path.join(home, 'tools')
+  const exe = path.join(dir, process.platform === 'win32' ? 'uv.exe' : 'uv')
+  if (existsSync(exe)) return exe
+  mkdirSync(dir, { recursive: true })
+  const zip = path.join(dir, 'uv.zip')
+  await fetchTo(UV_ZIP, zip, log)
+  await run(tar(), ['-xf', zip, '-C', dir], { log })
+  rmSync(zip, { force: true })
+  if (!existsSync(exe)) throw new Error('O pacote do uv não trouxe o uv.exe.')
+  return exe
+}
+
+/**
+ * Código do motor em <engine>: git clone, ou o zip da mesma versão quando não há git.
+ * @param {string} home @param {string} engine @param {(line: string) => void} log @param {{ preferDownload?: boolean }} [opts]
+ */
+export async function fetchEngine(home, engine, log, { preferDownload = false } = {}) {
+  if (!preferDownload && (await has('git'))) return run('git', ['clone', '--depth', '1', '--branch', ENGINE_TAG, ENGINE_REPO, engine], { log })
+  const zip = path.join(home, 'engine.zip')
+  const tmp = path.join(home, 'engine.tmp')
+  rmSync(tmp, { recursive: true, force: true })
+  mkdirSync(tmp, { recursive: true })
+  await fetchTo(ENGINE_ZIP, zip, log)
+  await run(tar(), ['-xf', zip, '-C', tmp], { log })
+  // O zip traz uma pasta só (ComfyUI-<versão>); ela vira a pasta do motor.
+  const [inner] = (await import('node:fs')).readdirSync(tmp)
+  if (!inner || !existsSync(path.join(tmp, inner, 'main.py'))) throw new Error('O pacote do motor veio incompleto.')
+  renameSync(path.join(tmp, inner), engine)
+  rmSync(tmp, { recursive: true, force: true })
+  rmSync(zip, { force: true })
+}
+
 /**
  * Instala o motor. Pode rodar de novo: retoma do passo que faltou.
- * shortcut: exige `git` e `uv` instalados no PC; embutir os dois quando houver instalador para outros usuários.
+ * Não exige nada instalado além do Windows: sem git, baixa o zip do motor; sem uv, baixa o uv.
  * @param {{ home?: string, log?: (line: string) => void }} [opts]
  */
 export async function install({ home = framesHome(), log = console.log } = {}) {
-  if (isInstalled(home)) return log(`Motor ${ENGINE_TAG} já instalado em ${home}`)
-  const { engine, python, marker } = enginePaths(home)
+  const plan = installPlan(home)
+  if (plan === 'ready') return log(`Motor ${ENGINE_TAG} já instalado em ${home}`)
+  if (plan === 'held') return log(`A versão ${ENGINE_TAG} do motor não ligou neste computador; seguindo na ${engineVersion(enginePaths(home).engine)}.`)
+  const { engine } = enginePaths(home)
+  mkdirSync(home, { recursive: true })
+  // Troca de versão: a nova é preparada à parte; a atual segue funcionando até a nova estar completa.
+  const target = plan === 'upgrade' ? `${engine}.next` : engine
+  if (plan === 'upgrade') {
+    log(`Atualizando o motor de ${engineVersion(engine)} para ${ENGINE_TAG}`)
+    rmSync(target, { recursive: true, force: true })
+  }
+  if (!existsSync(path.join(target, 'main.py'))) {
+    if (existsSync(target)) throw new Error(`A pasta ${target} existe mas está incompleta. Apague-a e tente de novo.`)
+    await fetchEngine(home, target, log)
+  }
+  if (engineVersion(target) !== ENGINE_TAG) throw new Error(`O código baixado é da versão ${engineVersion(target)}, não ${ENGINE_TAG}.`)
+  await setup(home, target, log)
+  if (plan === 'upgrade') activateStaged(home)
+  log(`Motor ${ENGINE_TAG} instalado em ${home}`)
+}
+
+/**
+ * Python, PyTorch da placa e bibliotecas do motor dentro de <dir>, e o marcador da versão no fim.
+ * @param {string} home @param {string} dir @param {(line: string) => void} log
+ */
+async function setup(home, dir, log) {
+  const python = path.join(dir, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
   // Cache do uv no mesmo disco do motor: não enche o C: e permite hardlink.
   const env = { ...process.env, UV_CACHE_DIR: path.join(home, 'cache', 'uv') }
-  mkdirSync(home, { recursive: true })
-
-  if (!existsSync(path.join(engine, 'main.py'))) {
-    if (existsSync(engine)) throw new Error(`A pasta ${engine} existe mas está incompleta. Apague-a e tente de novo.`)
-    await run('git', ['clone', '--depth', '1', '--branch', ENGINE_TAG, ENGINE_REPO, engine], { log, env })
-  }
-  await run('uv', ['venv', '--python', '3.13', '--allow-existing', path.join(engine, '.venv')], { log, env })
+  const uv = await ensureUv(home, log)
+  await run(uv, ['venv', '--python', '3.13', '--allow-existing', path.join(dir, '.venv')], { log, env })
   const gpus = gpuNames()
   log(`Placa de vídeo: ${gpus.join(', ') || 'não detectada'}`)
-  await run('uv', ['pip', 'install', '--python', python, ...torchArgs(gpus)], { log, env })
-  await run('uv', ['pip', 'install', '--python', python, '-r', path.join(engine, 'requirements.txt')], { log, env })
-  writeFileSync(marker, ENGINE_TAG)
-  log(`Motor ${ENGINE_TAG} instalado em ${home}`)
+  await run(uv, ['pip', 'install', '--python', python, ...torchArgs(gpus)], { log, env })
+  await run(uv, ['pip', 'install', '--python', python, '-r', path.join(dir, 'requirements.txt')], { log, env })
+  writeFileSync(path.join(dir, '.frames-installed'), ENGINE_TAG)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -2,88 +2,214 @@
 // Conversa com o motor pela API HTTP/WebSocket do ComfyUI.
 
 /**
- * @typedef {{ ckpt: string, prompt: string, negative?: string, width?: number, height?: number, steps?: number, cfg?: number, seed?: number }} Txt2ImgParams
+ * @typedef {{ ckpt: string, prompt: string, negative?: string, width?: number, height?: number, steps?: number, cfg?: number, seed?: number,
+ *   batch?: number, sampler?: string, scheduler?: string, lora?: { name: string, strength: number } | null }} Txt2ImgParams
  */
 
 /**
- * Grafo "texto para imagem" para modelos do tipo checkpoint (SD 1.5, SDXL).
+ * Grafo "texto para imagem" para modelos do tipo checkpoint (SD 1.5, SDXL). Com LoRA, ele entra entre o modelo e o resto.
  * @param {Txt2ImgParams} p
  */
-export function txt2img({ ckpt, prompt, negative = '', width = 1024, height = 1024, steps = 25, cfg = 6, seed = Math.floor(Math.random() * 2 ** 32) }) {
-  return {
+export function txt2img({ ckpt, prompt, negative = '', width = 1024, height = 1024, steps = 25, cfg = 6, seed = Math.floor(Math.random() * 2 ** 32),
+  batch = 1, sampler = 'dpmpp_2m', scheduler = 'karras', lora = null }) {
+  /** @type {Record<string, { class_type: string, inputs: Record<string, unknown> }>} */
+  const graph = {
     ckpt: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: ckpt } },
-    pos: { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['ckpt', 1] } },
-    neg: { class_type: 'CLIPTextEncode', inputs: { text: negative, clip: ['ckpt', 1] } },
-    latent: { class_type: 'EmptyLatentImage', inputs: { width, height, batch_size: 1 } },
+  }
+  let model = ['ckpt', 0]
+  let clip = ['ckpt', 1]
+  if (lora) {
+    graph.lora = { class_type: 'LoraLoader', inputs: { model, clip, lora_name: lora.name, strength_model: lora.strength, strength_clip: lora.strength } }
+    model = ['lora', 0]
+    clip = ['lora', 1]
+  }
+  Object.assign(graph, {
+    pos: { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip } },
+    neg: { class_type: 'CLIPTextEncode', inputs: { text: negative, clip } },
+    latent: { class_type: 'EmptyLatentImage', inputs: { width, height, batch_size: batch } },
     sampler: {
       class_type: 'KSampler',
-      inputs: { model: ['ckpt', 0], positive: ['pos', 0], negative: ['neg', 0], latent_image: ['latent', 0], seed, steps, cfg, sampler_name: 'dpmpp_2m', scheduler: 'karras', denoise: 1 },
+      inputs: { model, positive: ['pos', 0], negative: ['neg', 0], latent_image: ['latent', 0], seed, steps, cfg, sampler_name: sampler, scheduler, denoise: 1 },
     },
     decode: { class_type: 'VAEDecode', inputs: { samples: ['sampler', 0], vae: ['ckpt', 2] } },
     save: { class_type: 'SaveImage', inputs: { images: ['decode', 0], filename_prefix: 'Frames' } },
-  }
+  })
+  return graph
 }
 
 /**
- * Modelos checkpoint que o motor enxerga.
+ * Valores que um campo de escolha de um nó aceita (lista de modelos, LoRAs, amostradores).
  * @param {string} url
+ * @param {string} node
+ * @param {string} input
  * @returns {Promise<string[]>}
  */
-export async function checkpoints(url) {
-  const info = await (await fetch(`${url}/object_info/CheckpointLoaderSimple`)).json()
-  const spec = info.CheckpointLoaderSimple.input.required.ckpt_name
+export async function options(url, node, input) {
+  const info = await (await fetch(`${url}/object_info/${node}`)).json()
+  const spec = info[node].input.required[input]
   // O motor já usou dois formatos: [[nomes]] e ["COMBO", { options: [nomes] }].
   return Array.isArray(spec[0]) ? spec[0] : (spec[1]?.options ?? [])
 }
 
 /**
+ * Modelos checkpoint que o motor enxerga.
+ * @param {string} url
+ */
+export const checkpoints = url => options(url, 'CheckpointLoaderSimple', 'ckpt_name')
+
+/**
+ * Lê uma prévia binária do WebSocket do motor: [u32 evento][conteúdo], big-endian.
+ * Evento 1: [u32 tipo (1 JPEG, 2 PNG)][imagem]. Evento 4: [u32 tamanho][JSON com prompt_id][imagem].
+ * @param {ArrayBuffer} buf
+ * @returns {{ mime: string, bytes: Buffer, promptId?: string } | null}
+ */
+export function parsePreview(buf) {
+  if (buf.byteLength < 8) return null
+  const view = new DataView(buf)
+  const event = view.getUint32(0)
+  if (event === 1) {
+    return { mime: view.getUint32(4) === 2 ? 'image/png' : 'image/jpeg', bytes: Buffer.from(buf, 8) }
+  }
+  if (event === 4) {
+    const size = view.getUint32(4)
+    if (8 + size > buf.byteLength) return null
+    const meta = JSON.parse(Buffer.from(buf, 8, size).toString('utf8'))
+    return { mime: meta.image_type ?? 'image/jpeg', bytes: Buffer.from(buf, 8 + size), promptId: meta.prompt_id }
+  }
+  return null
+}
+
+/**
+ * @typedef {{ ok: true } | { ok: false, err: Error } | { ok: false, lost: true }} Outcome
+ */
+
+/** Erro do motor (execution_error) com o nó que falhou, para o editor marcar. @param {any} data */
+const engineError = data =>
+  Object.assign(new Error(`Erro no nó ${data?.node_type}: ${data?.exception_message}`), { nodeErrors: { [data?.node_id]: String(data?.exception_message) } })
+
+/**
+ * Sem a conexão ao vivo, descobre pelo histórico do motor como o trabalho terminou (ou espera ele terminar).
+ * @param {string} url @param {string} id
+ * @returns {Promise<Outcome>}
+ */
+async function reconcile(url, id) {
+  let failures = 0
+  for (;;) {
+    try {
+      const entry = (await (await fetch(`${url}/history/${id}`)).json())[id]
+      if (entry) {
+        const messages = entry.status?.messages ?? []
+        const error = messages.find((/** @type {any[]} */ m) => m[0] === 'execution_error')
+        if (error) return { ok: false, err: engineError(error[1]) }
+        if (messages.some((/** @type {any[]} */ m) => m[0] === 'execution_interrupted')) return { ok: false, err: new Error('Geração cancelada.') }
+        if (entry.status?.status_str === 'error') return { ok: false, err: new Error('O motor terminou com erro.') }
+        return { ok: true }
+      }
+      // Ainda não está no histórico: se o motor nem conhece o trabalho, ele se perdeu.
+      const job = await fetch(`${url}/api/jobs/${id}`)
+      if (job.status === 404) return { ok: false, err: new Error('O motor perdeu este trabalho. Tente de novo.') }
+      failures = 0
+    } catch {
+      if (++failures >= 5) return { ok: false, err: new Error('O motor parou de responder durante a geração.') }
+    }
+    await new Promise(r => setTimeout(r, 1000))
+  }
+}
+
+/**
  * Roda um grafo e devolve as imagens geradas.
+ * A escuta do motor começa antes do envio: o fim pode chegar antes da resposta (resultado reaproveitado).
+ * Se a conexão ao vivo cair, o resultado é conferido no histórico do motor.
  * @param {string} url
  * @param {Record<string, unknown>} graph
  * @param {(done: number, total: number) => void} [onProgress]
- * @returns {Promise<{ filename: string, bytes: Buffer }[]>}
+ * @param {(preview: { mime: string, bytes: Buffer }) => void} [onPreview]
+ * @param {(node: string | null) => void} [onNode] nó que o motor está executando agora (null ao terminar)
+ * @param {(id: string) => void} [onQueued] id do trabalho no motor, assim que ele aceita (para cancelar só este)
+ * @returns {Promise<{ node: string, filename: string, type: string, subfolder: string, bytes: Buffer }[]>}
  */
-export async function runGraph(url, graph, onProgress = () => {}) {
+export async function runGraph(url, graph, onProgress = () => {}, onPreview = () => {}, onNode = () => {}, onQueued = () => {}) {
   const clientId = crypto.randomUUID()
   const ws = new WebSocket(`${url.replace('http', 'ws')}/ws?clientId=${clientId}`)
+  ws.binaryType = 'arraybuffer'
+  /** @type {string | undefined} */
+  let id
+  /** Mensagens que chegaram antes de o motor dizer o id do trabalho. @type {{ type: string, data: any }[]} */
+  const early = []
+  /** @type {(o: Outcome) => void} */
+  let settle = () => {}
+  /** @type {Promise<Outcome>} */
+  const finished = new Promise(r => (settle = r)) // só o primeiro desfecho vale
+
+  /** @param {string} type @param {any} data */
+  const handle = (type, data) => {
+    if (data?.prompt_id !== id) return
+    if (type === 'progress') onProgress(data.value, data.max)
+    else if (type === 'executing') onNode(data.node ?? null)
+    else if (type === 'execution_success') settle({ ok: true })
+    else if (type === 'execution_error') settle({ ok: false, err: engineError(data) })
+    else if (type === 'execution_interrupted') settle({ ok: false, err: new Error('Geração cancelada.') })
+  }
+  ws.onmessage = ev => {
+    if (typeof ev.data !== 'string') {
+      const preview = parsePreview(ev.data)
+      // Só este cliente recebe as prévias; com metadados, confere também o pedido.
+      if (preview && (!preview.promptId || preview.promptId === id)) onPreview(preview)
+      return
+    }
+    const msg = JSON.parse(ev.data)
+    if (id === undefined) early.push(msg)
+    else handle(msg.type, msg.data)
+  }
+
   try {
     await new Promise((resolve, reject) => {
       ws.onopen = resolve
       ws.onerror = () => reject(new Error('Não consegui conectar ao motor.'))
     })
+    ws.onclose = () => settle({ ok: false, lost: true })
     const res = await fetch(`${url}/prompt`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ prompt: graph, client_id: clientId }),
     })
-    const queued = await res.json()
-    if (!res.ok) throw new Error(`O motor recusou o pedido: ${JSON.stringify(queued.node_errors ?? queued.error ?? queued)}`)
-    const id = queued.prompt_id
-
-    await new Promise((resolve, reject) => {
-      ws.onclose = () => reject(new Error('O motor fechou durante a geração.'))
-      ws.onmessage = ev => {
-        if (typeof ev.data !== 'string') return // prévias binárias
-        const { type, data } = JSON.parse(ev.data)
-        if (data?.prompt_id !== id) return
-        if (type === 'progress') onProgress(data.value, data.max)
-        else if (type === 'execution_success') resolve(undefined)
-        else if (type === 'execution_error') reject(new Error(`Erro no nó ${data.node_type}: ${data.exception_message}`))
-        else if (type === 'execution_interrupted') reject(new Error('Geração cancelada.'))
+    const text = await res.text()
+    /** @type {any} */
+    let queued
+    try {
+      queued = JSON.parse(text)
+    } catch {
+      throw new Error(`O motor recusou o pedido (${res.status}).`) // resposta sem JSON (erro interno do motor)
+    }
+    if (!res.ok) {
+      // node_errors: { id: { errors: [{ message, details }] } }. Vai junto no erro para o editor marcar cada nó.
+      /** @type {Record<string, string>} */
+      const nodeErrors = {}
+      for (const [node, info] of Object.entries(queued.node_errors ?? {})) {
+        nodeErrors[node] = (/** @type {any} */ (info).errors ?? []).map((/** @type {any} */ e) => [e.message, e.details].filter(Boolean).join(': ')).join('; ')
       }
-    })
+      throw Object.assign(new Error(queued.error?.message ?? 'O motor recusou o pedido.'), { nodeErrors })
+    }
+    id = String(queued.prompt_id)
+    onQueued(id)
+    for (const m of early.splice(0)) handle(m.type, m.data)
+
+    let outcome = await finished
+    if ('lost' in outcome) outcome = await reconcile(url, id)
+    if (!outcome.ok) throw /** @type {{ err: Error }} */ (outcome).err
 
     const history = await (await fetch(`${url}/history/${id}`)).json()
-    /** @type {{ filename: string, subfolder: string, type: string }[]} */
-    const files = Object.values(history[id].outputs).flatMap(o => o.images ?? [])
+    /** @type {{ node: string, filename: string, subfolder: string, type: string }[]} */
+    const files = Object.entries(history[id]?.outputs ?? {}).flatMap(([node, o]) => (/** @type {any} */ (o).images ?? []).map((/** @type {any} */ f) => ({ ...f, node })))
     return Promise.all(
       files.map(async f => {
-        const view = await fetch(`${url}/view?${new URLSearchParams(f)}`)
-        return { filename: f.filename, bytes: Buffer.from(await view.arrayBuffer()) }
+        const view = await fetch(`${url}/view?${new URLSearchParams({ filename: f.filename, subfolder: f.subfolder, type: f.type })}`)
+        return { node: f.node, filename: f.filename, type: f.type, subfolder: f.subfolder, bytes: Buffer.from(await view.arrayBuffer()) }
       }),
     )
   } finally {
     ws.onclose = null
+    ws.onmessage = null
     ws.close()
   }
 }

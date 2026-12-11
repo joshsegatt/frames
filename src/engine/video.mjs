@@ -1,0 +1,66 @@
+// @ts-check
+// Vídeo com o Wan 2.2 5B: parte do fluxo pronto que vem com o motor e troca só o que o usuário escolhe.
+import { parseCatalog, toPrompt } from '../renderer/flow/graph.mjs'
+import { importFlow } from '../renderer/flow/import.mjs'
+
+export const VIDEO_TEMPLATE = 'video_wan2_2_5B_ti2v'
+export const VIDEO_FPS = 24
+
+// Tamanhos por formato. Padrão é o nativo do modelo (720p); rascunho tem cerca de metade dos pixels.
+/** @type {Record<string, { full: [number, number], draft: [number, number] }>} */
+export const VIDEO_SIZES = {
+  '16:9': { full: [1280, 704], draft: [832, 480] },
+  '9:16': { full: [704, 1280], draft: [480, 832] },
+  '1:1': { full: [960, 960], draft: [640, 640] },
+}
+
+/**
+ * @typedef {{ prompt: string, negative?: string, format?: string, quality?: 'draft' | 'full', seconds?: number, steps?: number, seed: number, image?: string | null }} VideoParams
+ */
+
+/**
+ * Monta o pedido do motor para um vídeo.
+ * @param {any} template fluxo pronto (.json do editor do ComfyUI) @param {Record<string, any>} objectInfo
+ * @param {VideoParams} p
+ */
+export function videoPrompt(template, objectInfo, p) {
+  const catalog = parseCatalog(objectInfo)
+  const { nodes, edges } = importFlow(template, catalog)
+  const { prompt, errors } = toPrompt(nodes, edges, catalog)
+  if (Object.keys(errors).length) throw new Error(`O fluxo de vídeo do motor mudou e não abre mais: ${Object.values(errors)[0]}`)
+
+  const byType = (/** @type {string} */ t) => Object.entries(prompt).filter(([, n]) => n.class_type === t)
+  const one = (/** @type {string} */ t) => {
+    const [found] = byType(t)
+    if (!found) throw new Error(`O fluxo de vídeo do motor não tem o nó ${t}.`)
+    return found
+  }
+  const [samplerId, sampler] = one('KSampler')
+  const [latentId, latent] = one('Wan22ImageToVideoLatent')
+  const [, save] = one('SaveVideo')
+  // Positivo e negativo: o texto que chega em cada entrada do amostrador.
+  const textOf = (/** @type {string} */ input) => {
+    const link = /** @type {[string, number]} */ (sampler.inputs[input])
+    const node = prompt[link[0]]
+    if (node?.class_type !== 'CLIPTextEncode') throw new Error('O fluxo de vídeo do motor mudou: texto não encontrado.')
+    return node
+  }
+
+  const [width, height] = (VIDEO_SIZES[p.format ?? '16:9'] ?? VIDEO_SIZES['16:9'])[p.quality === 'draft' ? 'draft' : 'full']
+  // O Wan pede 4k+1 quadros; a 24 por segundo, segundos inteiros já dão isso.
+  const seconds = Math.min(5, Math.max(1, Math.round(p.seconds ?? 3)))
+  textOf('positive').inputs.text = p.prompt
+  if (p.negative?.trim()) textOf('negative').inputs.text = p.negative
+  Object.assign(latent.inputs, { width, height, length: seconds * VIDEO_FPS + 1, batch_size: 1 })
+  Object.assign(sampler.inputs, { seed: p.seed, ...(p.steps ? { steps: Math.min(50, Math.max(4, Math.round(p.steps))) } : {}) })
+  for (const [, n] of byType('CreateVideo')) n.inputs.fps = VIDEO_FPS
+  save.inputs.filename_prefix = 'Frames_video'
+
+  // Imagem inicial: no fluxo pronto ela vem desligada; aqui entra só quando o usuário manda uma.
+  if (p.image) {
+    prompt.frames_start = { class_type: 'LoadImage', inputs: { image: p.image } }
+    latent.inputs.start_image = ['frames_start', 0]
+  } else delete latent.inputs.start_image
+
+  return { prompt, width, height, seconds, samplerId, latentId }
+}

@@ -1,7 +1,7 @@
 // @ts-check
 // Liga o motor como processo filho, só em 127.0.0.1, e espera ele responder.
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { enginePaths, framesHome } from './install.mjs'
@@ -23,9 +23,16 @@ const freePort = () =>
 export async function startEngine({ home = framesHome(), log = console.log } = {}) {
   const { engine, python, data } = enginePaths(home)
   mkdirSync(data, { recursive: true })
+  // As imagens de exemplo do motor (example.png) ficam na pasta dele; a pasta de entrada usada é a de dados.
+  const input = path.join(data, 'input')
+  mkdirSync(input, { recursive: true })
+  const bundled = path.join(engine, 'input')
+  for (const f of existsSync(bundled) ? readdirSync(bundled) : []) {
+    if (/\.(png|jpe?g|webp)$/i.test(f) && !existsSync(path.join(input, f))) copyFileSync(path.join(bundled, f), path.join(input, f))
+  }
   const port = await freePort()
   const url = `http://127.0.0.1:${port}`
-  const args = ['main.py', '--port', String(port), '--base-directory', data, '--disable-auto-launch']
+  const args = ['main.py', '--port', String(port), '--base-directory', data, '--disable-auto-launch', '--preview-method', 'auto']
   // Opcional: reaproveita modelos de outra instalação (formato extra_model_paths.yaml do ComfyUI).
   const extra = path.join(home, 'extra_model_paths.yaml')
   if (existsSync(extra)) args.push('--extra-model-paths-config', extra)

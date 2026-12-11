@@ -47,13 +47,16 @@ Frames é um app desktop de geração de imagem e vídeo por IA que roda no comp
 ## Brand Commitments
 
 - Nome: Frames.
-- Direção visual (decidida pelo Josh em 2026-12-10): partir da estrutura do ComfyUI, que todo mundo já conhece, e adaptar para o Frames com acabamento no nível de Revolut e Apple. Familiar na organização, próprio no acabamento.
+- Direção visual (decidida pelo Josh em 2026-12-10): a estrutura da referência que ele enviou (lateral de seções, abas Imagem/Vídeo/Fluxo, palco e compositor, painel Básico/Avançado, rodapé de estado), em preto 3D estilizado no nível da Revolut. Sem roxo. Um acento só (laranja).
+- Só dado real na interface: nenhum número, modelo ou métrica inventados.
+- Marca: as três molduras empilhadas desenhadas na lateral (provisória; não há logo oficial).
 - Interface em português do Brasil.
 
 ## Evidence on Hand
 
 - Imagem real gerada pelo motor do Frames: `.verify/motor-teste.png`.
-- Não há logo, depoimentos, números de uso nem preços. Não inventar.
+- Arte do início gerada pelo próprio motor: `src/renderer/assets/hero.jpg` (origem em `hero.jpg.json`).
+- Não há logo oficial, depoimentos, números de uso nem preços. Não inventar.
 
 ## Product Principles
 

@@ -6,9 +6,13 @@ App desktop (Electron) de geração de imagem e vídeo. Código aberto, GPL-3.0.
 
 - **Motor**: ComfyUI intacto, usado como dependência (não é fork). Fica fora do repositório, na pasta de dados (`FRAMES_HOME`, ou `Frames` no disco com mais espaço; neste PC, `D:\Frames`). A versão é fixada em `ENGINE_TAG` (`src/engine/install.mjs`).
 - **Casca**: Electron. O processo principal instala e liga o motor só em 127.0.0.1, numa porta livre, e fala com ele pela API HTTP/WebSocket (`src/engine/`).
-- **Interface**: própria do Frames (React + Vite em `src/renderer`), em dois modos no trilho: **Criar** (tela simples) e **Nós**. O modo Nós embute a interface web do motor numa `WebContentsView` dentro da janela, com o logo do motor oculto por CSS (`NODES_CSS` em `src/main.mjs`), até o canvas de nós do Frames existir.
+- **Interface**: própria do Frames (React + Vite em `src/renderer`). Lateral com Início, Histórico, Favoritos e Modelos; abas Imagem, Vídeo e Fluxo.
+- **Editor de nós (aba Fluxo)**: próprio, em `src/renderer/flow/`, sobre o React Flow (MIT). O catálogo vem do `/object_info` do motor; a conversão editor <-> pedido do motor é pura e testada em `graph.mjs`. O motor só executa: a interface web dele não aparece em lugar nenhum.
+- Imagens geradas são servidas ao renderer por `frames://output/<arquivo>`; o histórico fica em `<FRAMES_HOME>/data/frames-history.json`.
+- **Abrir e salvar fluxos** (`src/renderer/flow/import.mjs`): abre o formato do Frames (`.frames`), o `.json` do editor do ComfyUI (subgrafos viram nós normais; Reroute, PrimitiveNode, notas e nós desligados são resolvidos) e o pedido de API, inclusive dentro de uma imagem `.png`. Os testes usam modelos reais do motor em `test/fixtures/comfy`.
 - A ponte do preload é `window.api` (`window.frames` é propriedade nativa do navegador).
-- Marca: o usuário não deve ver o nome ComfyUI no app. A atribuição exigida pela GPL-3 fica em `NOTICE.md`.
+- Marca: o usuário não deve ver o nome ComfyUI no app. Textos vindos do motor passam por `rebrand` (`graph.mjs`). A atribuição exigida pela GPL-3 fica em `NOTICE.md`.
+- Instalação do motor sem depender do PC: sem git baixa o zip da versão fixada; sem uv baixa o uv oficial para `<FRAMES_HOME>/tools` (`src/engine/install.mjs`).
 - Nunca editar arquivos dentro de `<FRAMES_HOME>/engine`: atualizar o motor é trocar a tag.
 
 ## Comandos
@@ -16,10 +20,14 @@ App desktop (Electron) de geração de imagem e vídeo. Código aberto, GPL-3.0.
 - `npm start`: abre o app.
 - `npm run engine:install`: instala o motor (pode rodar de novo; retoma do que faltou).
 - `npm test` e `npm run typecheck`: checks do projeto.
+- `npm run icons`: gera `build/icon.ico`, `build/icon.png` e a marca a partir de `brand/*.svg`.
+- `npm run dist`: gera o instalador do Windows em `release/` (NSIS, sem assinatura digital).
 - `npm run verify`: abre o app real, gera imagens e salva prints em `.verify/`. Mudança visual só está pronta com esses prints.
 
 ## Regras
 
 - Texto da interface em português do Brasil.
+- Todo número na tela vem do motor ou do disco. Nada decorativo ou inventado.
+- `scripts/verify.mjs` precisa falhar quando um seletor some: uma checagem que não acha o elemento não pode passar em silêncio.
 - Suporte a placa NVIDIA e AMD é requisito: a escolha do PyTorch por placa mora em `torchArgs` e tem teste.
 - Armadilhas conhecidas: `.claude/footguns.md`.
