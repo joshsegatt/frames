@@ -142,6 +142,69 @@ try {
   await sleep(1500)
   console.log('navegação externa bloqueada:', await js('location.protocol') === 'file:' ? 'sim' : 'NÃO')
 
+  // Modelos atuais no seletor: vêm do motor, com tamanho, aviso de memória e botão Baixar (nada é baixado aqui).
+  const MODEL_SELECT = '.panel select[aria-label=Modelo]'
+  const choose = value =>
+    js(`(() => {
+      const s = document.querySelector(${JSON.stringify(MODEL_SELECT)})
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)})
+      s.dispatchEvent(new Event('change', { bubbles: true }))
+      return s.value
+    })()`)
+  await waitFor('modelos atuais no seletor', `[...document.querySelectorAll("${MODEL_SELECT} option")].some(o => o.value.startsWith("tpl:"))`, 60)
+  const checkpoint = await js(`document.querySelector("${MODEL_SELECT}").value`)
+  console.log('seletor:', await js(`[...document.querySelectorAll("${MODEL_SELECT} option")].map(o => o.innerText).join(" | ")`))
+  if ((await choose('tpl:image_z_image_turbo_int8')) !== 'tpl:image_z_image_turbo_int8') throw new Error('Z-Image Turbo não está no seletor.')
+  await waitFor('aviso de memória e Baixar', '[...document.querySelectorAll(".panel .btn")].some(b => b.innerText.startsWith("Baixar")) && !!document.querySelector(".panel .model-card + small")', 10)
+  console.log('modelo para baixar:', await js('document.querySelector(".panel .model-card").innerText.replace(/\\n/g, " · ")'), '|', await js('document.querySelector(".panel .model-card + small").innerText'), '| Gerar habilitado:', await js('!document.querySelector(".composer .btn.primary").disabled'))
+  await sleep(400)
+  await shot('25-modelo-atual')
+  await choose(checkpoint)
+
+  // Imagem para imagem com o checkpoint: imagem de entrada e força de 50%.
+  const { root } = await cdp('DOM.getDocument')
+  const { nodeId } = await cdp('DOM.querySelector', { nodeId: root.nodeId, selector: '.panel input[type=file]' })
+  if (!nodeId) throw new Error('Campo de imagem de entrada sumiu.')
+  await cdp('DOM.setFileInputFiles', { nodeId, files: [path.resolve('src/renderer/assets/hero.jpg')] })
+  await waitFor('imagem de entrada no painel', '!!document.querySelector(".panel .start-img img")', 10)
+  await js(`(() => {
+    const r = document.querySelector('.panel input[aria-label="Força da mudança"]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(r, '50')
+    r.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  const beforeI2i = await generate('the same scene as a watercolor painting, soft pastel colors')
+  await waitFor('imagem para imagem pronta', `!!document.querySelector(".result img") && document.querySelector(".result img").src !== ${JSON.stringify(beforeI2i)} || !!document.querySelector(".error")`, 300)
+  await sleep(1200)
+  console.log('imagem para imagem:', await js('document.querySelector(".error")?.innerText ?? document.querySelector(".caption-meta").innerText'), '| força:', await js('document.querySelector(".panel .sub output").innerText'))
+  if (await js('!!document.querySelector(".error")')) throw new Error('Imagem para imagem falhou.')
+  await shot('26-imagem-para-imagem')
+  await js('[...document.querySelectorAll(".panel .start-img .btn")].find(b => b.innerText === "Remover").click()')
+
+  // Ajustes: Economia religa o motor no modo fp8 e gera; depois volta para Automático.
+  const memoryText = '(document.querySelector(".settings [role=status]")?.innerText ?? "")'
+  await js('[...document.querySelectorAll(".nav-item")].find(b => b.innerText.includes("Ajustes")).click()')
+  await waitFor('tela de Ajustes', '!!document.querySelector(".settings .modes")', 10)
+  console.log('ajustes:', await js('document.querySelector(".settings > header span").innerText'), '|', await js(memoryText))
+  await shot('27-ajustes')
+  await js('[...document.querySelectorAll(".modes button")].find(b => b.innerText.startsWith("Economia")).click()')
+  await waitFor('motor religado em Economia', `${memoryText}.startsWith("Em uso agora: Economia")`, 600)
+  console.log('depois de escolher Economia:', await js(memoryText))
+  await shot('28-ajustes-economia')
+  await js('document.querySelectorAll(".top .tabs button")[0].click()')
+  await sleep(500)
+  const beforeEco = await generate('a lighthouse on a cliff at sunset, crashing waves, cinematic photo')
+  await waitFor('imagem no modo Economia', `!!document.querySelector(".result img") && document.querySelector(".result img").src !== ${JSON.stringify(beforeEco)} || !!document.querySelector(".error")`, 600)
+  console.log('gerado em Economia:', await js('document.querySelector(".error")?.innerText ?? document.querySelector(".caption-meta").innerText'))
+  if (await js('!!document.querySelector(".error")')) throw new Error('Geração no modo Economia falhou.')
+  await shot('29-economia-resultado')
+  await js('[...document.querySelectorAll(".nav-item")].find(b => b.innerText.includes("Ajustes")).click()')
+  await waitFor('tela de Ajustes', '!!document.querySelector(".settings .modes")', 10)
+  await js('[...document.querySelectorAll(".modes button")].find(b => b.innerText.startsWith("Automático")).click()')
+  await waitFor('motor de volta no Automático', `${memoryText}.includes("escolhido pela placa")`, 600)
+  console.log('de volta:', await js(memoryText))
+  await js('document.querySelectorAll(".top .tabs button")[0].click()')
+  await sleep(500)
+
   // Janela mínima (1120x700), com o painel em Avançado.
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   await sleep(400)

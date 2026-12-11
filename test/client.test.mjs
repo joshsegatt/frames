@@ -1,6 +1,25 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { txt2img } from '../src/engine/client.mjs'
+import { engineError, OUT_OF_MEMORY, txt2img } from '../src/engine/client.mjs'
+import { memoryArgs, memoryMode } from '../src/engine/run.mjs'
+
+test('falta de memória na placa vira instrução; outros erros mantêm a mensagem do nó', () => {
+  const oom = engineError({ node_id: '3', node_type: 'KSampler', exception_type: 'torch.OutOfMemoryError', exception_message: 'HIP out of memory. Tried to allocate 2.00 GiB' })
+  assert.equal(oom.message, OUT_OF_MEMORY)
+  assert.equal(oom.nodeErrors['3'], OUT_OF_MEMORY)
+  const other = engineError({ node_id: '5', node_type: 'VAEDecode', exception_message: 'shape mismatch' })
+  assert.match(other.message, /VAEDecode: shape mismatch/)
+})
+
+test('modo de memória: automático vai para Economia só em placa de até 8 GB', () => {
+  assert.equal(memoryMode('auto', 8), 'economy')
+  assert.equal(memoryMode('auto', 16), 'max')
+  assert.equal(memoryMode('auto', 0), 'max', 'placa ainda desconhecida')
+  assert.equal(memoryMode('economy', 24), 'economy')
+  assert.equal(memoryMode('max', 6), 'max')
+  assert.ok(memoryArgs('economy').includes('--fp8_e4m3fn-unet'))
+  assert.deepEqual(memoryArgs('max'), [])
+})
 
 test('txt2img liga todos os nós a nós que existem', () => {
   const graph = txt2img({ ckpt: 'm.safetensors', prompt: 'um gato', seed: 7 })

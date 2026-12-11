@@ -8,7 +8,10 @@ import { downloadModel } from './engine/download.mjs'
 import { VIDEO_TEMPLATE, videoPrompt } from './engine/video.mjs'
 import { ENGINE_TAG, enginePaths, framesHome, install, installPlan, rollbackEngine } from './engine/install.mjs'
 import { pngText } from './renderer/flow/import.mjs'
-import { startEngine } from './engine/run.mjs'
+import { parseCatalog } from './renderer/flow/graph.mjs'
+import { adjustImage, IMAGE_TEMPLATES, imagePrompt } from './engine/image.mjs'
+import { memoryArgs, memoryMode, startEngine } from './engine/run.mjs'
+import os from 'node:os'
 
 const dir = import.meta.dirname
 const BG = '#000000'
@@ -27,6 +30,24 @@ const outputDir = path.join(data, 'output')
 const historyFile = path.join(data, 'frames-history.json')
 const outputFile = (/** @type {unknown} */ name) => path.join(outputDir, path.basename(String(name)))
 const inputDir = path.join(data, 'input')
+const settingsFile = path.join(data, 'frames-settings.json')
+
+/** @typedef {import('./engine/run.mjs').MemorySetting} MemorySetting */
+const MEMORY = ['auto', 'economy', 'max']
+/** Ajustes do usuário e a memória da placa vista na última vez (para ligar o motor já no modo certo). @returns {{ memory: MemorySetting, vramGb: number }} */
+function readSettings() {
+  try {
+    const s = JSON.parse(readFileSync(settingsFile, 'utf8'))
+    return { memory: MEMORY.includes(s.memory) ? s.memory : 'auto', vramGb: Number(s.vramGb) || 0 }
+  } catch {
+    return { memory: 'auto', vramGb: 0 } // primeira vez, ou arquivo corrompido
+  }
+}
+/** @param {{ memory: MemorySetting, vramGb: number }} s */
+const writeSettings = s => {
+  mkdirSync(data, { recursive: true })
+  writeFileSync(settingsFile, JSON.stringify(s))
+}
 
 /**
  * Uma geração no histórico. graph é o pedido exato que foi ao motor, engine a versão dele e params as configurações da tela:
@@ -68,9 +89,13 @@ function readHistory() {
 
 /** @type {BrowserWindow | undefined} */
 let win
-/** @type {{ url: string, stop: () => void } | undefined} */
+/** @type {{ url: string, stop: () => Promise<void> } | undefined} */
 let engine
-/** @type {Promise<{ gpu: string, vramGb: number, models: string[], loras: string[], samplers: string[], version: string }> | undefined} */
+/**
+ * @typedef {{ gpu: string, vramGb: number, ramGb: number, models: string[], loras: string[], samplers: string[], version: string,
+ *   memory: { setting: MemorySetting, mode: 'economy' | 'max' } }} BootInfo
+ */
+/** @type {Promise<BootInfo> | undefined} */
 let booting
 
 // A única página que fala com o processo principal é a interface do Frames, carregada do disco.
@@ -104,20 +129,35 @@ function boot() {
       await install({ home, log })
     }
     send('frames:phase', 'starting')
+    const settings = readSettings()
+    let mode = memoryMode(settings.memory, settings.vramGb)
+    const start = () => startEngine({ home, log, extraArgs: memoryArgs(mode) })
     try {
-      engine = await startEngine({ home, log })
+      engine = await start()
     } catch (err) {
       // Motor recém-atualizado que não liga: volta para a versão anterior guardada e tenta de novo.
       if (!rollbackEngine(home)) throw err
       log('A versão nova do motor não ligou; voltando para a anterior.')
-      engine = await startEngine({ home, log })
+      engine = await start()
     }
-    const stats = await (await fetch(`${engine.url}/system_stats`)).json()
+    let stats = await (await fetch(`${engine.url}/system_stats`)).json()
+    const vramGb = Math.round((stats.devices?.[0]?.vram_total ?? 0) / 2 ** 30)
+    if (vramGb !== settings.vramGb) writeSettings({ ...settings, vramGb })
+    // Primeira vez nesta placa: só agora se sabe a memória dela. Se o modo certo é outro, liga de novo nele.
+    if (memoryMode(settings.memory, vramGb) !== mode) {
+      mode = memoryMode(settings.memory, vramGb)
+      log('Ligando o motor de novo no modo de memória certo para esta placa.')
+      await engine.stop()
+      engine = await start()
+      stats = await (await fetch(`${engine.url}/system_stats`)).json()
+    }
     const device = stats.devices?.[0]
     return {
       // "cuda:0 AMD Radeon RX 9070 : native" -> "AMD Radeon RX 9070"
       gpu: String(device?.name ?? 'Placa não identificada').replace(/^\w+:\d+\s+/, '').replace(/\s+:.*$/, ''),
-      vramGb: Math.round((device?.vram_total ?? 0) / 2 ** 30),
+      vramGb,
+      ramGb: Math.round(os.totalmem() / 2 ** 30),
+      memory: { setting: settings.memory, mode },
       models: await checkpoints(engine.url),
       loras: await options(engine.url, 'LoraLoader', 'lora_name'),
       // Só os amostradores que este motor tem de fato.
@@ -154,15 +194,75 @@ const jobs = new Map()
 /** @param {'create' | 'flow'} origin */
 const queuedAs = origin => (/** @type {string} */ id) => jobs.set(origin, id)
 
+// Ajustes: modo de memória. O motor só lê as opções ao ligar, então ele é desligado e ligado de novo.
+handle('frames:set-memory', async (_e, setting) => {
+  if (!MEMORY.includes(setting)) throw new Error('Modo de memória inválido.')
+  if (jobs.size) throw new Error('Espere a geração terminar para trocar o modo.')
+  writeSettings({ ...readSettings(), memory: setting })
+  await booting?.catch(() => {})
+  const old = engine
+  engine = undefined
+  booting = undefined
+  catalog = undefined
+  templates = undefined
+  await old?.stop()
+  return boot()
+})
+
 /** Lado em pixels, múltiplo de 64 (exigência do modelo). @param {number} n */
 const snap = n => Math.max(512, Math.round(n / 64) * 64)
+
+/** Fluxo pronto, como veio com o motor. @param {string} name */
+const readTemplate = name => JSON.parse(readFileSync(path.join(templatesDir, `${name}.json`), 'utf8'))
+
+/** Nome curto do modelo: o título do fluxo pronto sem "texto para imagem", que na aba Imagem é óbvio. @param {string} title */
+const modelTitle = title =>
+  title.replace(/^Geração de texto para imagem (do|da|de) /i, '').replace(/[\s:·-]*texto para imagem$/i, '').trim() || title
+
+/** Fluxo pronto de imagem da lista da aba Imagem, já com todos os modelos no disco. @param {unknown} name */
+async function imageTemplate(name) {
+  const t = IMAGE_TEMPLATES.includes(String(name)) ? (await loadTemplates()).find(x => x.name === name) : undefined
+  if (!t) throw new Error('Escolha um modelo da lista.')
+  const have = await installed(t.models.map(m => m.directory))
+  if (t.models.some(m => !have.get(m.directory)?.has(m.name))) throw new Error(`Baixe o modelo ${t.title} antes de gerar.`)
+  return t
+}
+
+// Modelos atuais da aba Imagem: tamanho do download, quantos arquivos faltam e se aceitam imagem de entrada.
+handle('frames:image-models', async () => {
+  await boot()
+  if (!engine) throw new Error('O motor não está ligado.')
+  const known = await (catalog ??= fetch(`${engine.url}/object_info`).then(r => r.json()))
+  const list = await loadTemplates()
+  const have = await installed(list.filter(t => IMAGE_TEMPLATES.includes(t.name)).flatMap(t => t.models.map(m => m.directory)))
+  const probe = { prompt: 'x', width: 1024, height: 1024, batch: 1, seed: 0 }
+  const out = []
+  for (const name of IMAGE_TEMPLATES) {
+    const t = list.find(x => x.name === name)
+    if (!t) continue
+    try {
+      imagePrompt(readTemplate(name), known, probe)
+    } catch {
+      continue // este motor não monta mais o fluxo no modo simples: fica de fora
+    }
+    let img2img = true
+    try {
+      imagePrompt(readTemplate(name), known, { ...probe, image: 'x.png' })
+    } catch {
+      img2img = false
+    }
+    out.push({ name, title: modelTitle(t.title), size: t.size, missing: t.models.filter(m => !have.get(m.directory)?.has(m.name)).length, img2img })
+  }
+  return out
+})
 
 handle('frames:generate', async (_e, input) => {
   const { models, loras, samplers } = await boot()
   if (!engine) throw new Error('O motor não está ligado.')
   // Só passam ao motor os campos esperados, já validados.
+  const template = input?.template ? await imageTemplate(input.template) : null
   const ckpt = String(input?.model)
-  if (!models.includes(ckpt)) throw new Error('Escolha um modelo da lista.')
+  if (!template && !models.includes(ckpt)) throw new Error('Escolha um modelo da lista.')
   const prompt = String(input?.prompt ?? '').trim().slice(0, 5000)
   if (!prompt) throw new Error('Escreva o que você quer gerar.')
   let [width, height] = FORMATS[input?.format] ?? FORMATS['1:1']
@@ -177,10 +277,22 @@ handle('frames:generate', async (_e, input) => {
   const loraName = input?.lora?.name
   const lora = loraName ? { name: String(loraName), strength: Math.min(2, Math.max(0, Number(input.lora.strength) || 1)) } : null
   if (lora && !loras.includes(lora.name)) throw new Error('Escolha um LoRA da lista.')
+  // Imagem de entrada: nova (bytes) ou a mesma de uma geração anterior (nome na pasta de entrada).
+  const reuse = input?.imageName ? path.basename(String(input.imageName)) : null
+  if (reuse && !existsSync(path.join(inputDir, reuse))) throw new Error('A imagem de entrada daquela geração não está mais no computador.')
+  const image = input?.image ? await uploadImage(input.image, 'frames_imagem') : reuse
+  const strength = Math.min(1, Math.max(0.05, Number(input?.strength) || 0.6))
+  const fit = { prompt, negative, width, height, batch, seed, image, strength }
 
   const started = Date.now()
-  const graph = txt2img({ ckpt, prompt, negative, width, height, steps, cfg, seed, batch, sampler, scheduler, lora })
-  const images = await runGraph(
+  let graph
+  if (template) {
+    graph = imagePrompt(readTemplate(template.name), await (catalog ??= fetch(`${engine.url}/object_info`).then(r => r.json())), fit).prompt
+  } else {
+    graph = txt2img({ ckpt, prompt, negative, width, height, steps, cfg, seed, batch, sampler, scheduler, lora })
+    if (image) adjustImage(graph, parseCatalog(await (catalog ??= fetch(`${engine.url}/object_info`).then(r => r.json()))), fit)
+  }
+  const outputs = await runGraph(
     engine.url,
     graph,
     (done, total) => send('frames:progress', { done, total }),
@@ -188,12 +300,19 @@ handle('frames:generate', async (_e, input) => {
     undefined,
     queuedAs('create'),
   ).finally(() => jobs.delete('create'))
+  // Só o que foi salvo na pasta de saída (fluxos prontos podem ter prévias na pasta temporária).
+  const images = outputs.filter(o => o.type === 'output' && !o.subfolder)
   if (!images.length) throw new Error('O motor terminou sem devolver imagem.')
   const seconds = Math.round((Date.now() - started) / 1000)
   // Em lote, o motor usa a mesma seed e muda o ruído por posição; cada imagem guarda a seed do pedido.
   const params = keepParams(input?.params)
+  // Fluxo pronto: passos e CFG são os do fluxo (0 quando ele calcula, e a tela não mostra).
+  const used = template
+    ? { steps: Number(firstValue(graph, ['steps']) ?? 0) || 0, cfg: Number(firstValue(graph, ['cfg']) ?? 0) || 0, model: template.title }
+    : { steps, cfg, model: ckpt }
+  if (template) used.model = modelTitle(template.title)
   /** @type {Entry[]} */
-  const entries = images.map(image => ({ file: image.filename, prompt, seed, steps, cfg, width, height, model: ckpt, seconds, at: Date.now(), graph, engine: ENGINE_TAG, params }))
+  const entries = images.map(img => ({ file: img.filename, prompt, seed, ...used, width, height, seconds, at: Date.now(), graph, engine: ENGINE_TAG, params, startImage: image }))
   addHistory(entries)
   return entries
 })

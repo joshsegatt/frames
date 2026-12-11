@@ -1,0 +1,163 @@
+// @ts-check
+// Imagem com modelos atuais (Z-Image, Flux, Qwen-Image...): parte do fluxo pronto que vem com o motor
+// e troca só o que a aba Imagem controla (texto, tamanho, lote, seed e a imagem de entrada).
+import { parseCatalog, toPrompt } from '../renderer/flow/graph.mjs'
+import { importFlow } from '../renderer/flow/import.mjs'
+
+/** @typedef {import('../renderer/flow/graph.mjs').Prompt} Prompt */
+/** @typedef {import('../renderer/flow/graph.mjs').Catalog} Catalog */
+
+// Fluxos prontos de texto para imagem oferecidos na aba Imagem, do mais leve ao mais pesado.
+// shortcut: lista fixa e curada; abrir para qualquer fluxo compatível quando a galeria marcar "funciona no modo simples".
+export const IMAGE_TEMPLATES = [
+  'image_anima_preview',
+  'image_netayume_lumina_t2i',
+  'image_z_image_turbo_int8',
+  'image_flux2_klein_text_to_image',
+  'image_z_image_turbo',
+  'flux1_krea_dev',
+  'image_chroma_text_to_image',
+  'image_qwen_image',
+]
+
+const isLink = (/** @type {unknown} */ v) => Array.isArray(v) && v.length === 2 && typeof v[0] === 'string'
+
+/**
+ * Nó de texto que alimenta uma entrada de condicionamento, subindo pelas ligações de CONDITIONING.
+ * @param {Prompt} prompt @param {Catalog} catalog @param {unknown} start
+ */
+function textNode(prompt, catalog, start) {
+  const queue = isLink(start) ? [/** @type {[string, number]} */ (start)[0]] : []
+  const seen = new Set()
+  while (queue.length) {
+    const id = /** @type {string} */ (queue.shift())
+    if (seen.has(id) || !prompt[id]) continue
+    seen.add(id)
+    const node = prompt[id]
+    if ('text' in node.inputs || typeof node.inputs.t5xxl === 'string') return node
+    for (const v of Object.values(node.inputs)) {
+      if (!isLink(v)) continue
+      const [from, slot] = /** @type {[string, number]} */ (v)
+      const out = catalog[prompt[from]?.class_type]?.outputs[slot]?.type
+      if (out === 'CONDITIONING' || out === 'GUIDER') queue.push(from)
+    }
+  }
+  return null
+}
+
+/** O amostrador do fluxo e as entradas de condicionamento positivo e negativo dele. @param {Prompt} prompt */
+function samplerOf(prompt) {
+  const samplers = Object.values(prompt).filter(n => n.class_type === 'KSampler' || n.class_type === 'SamplerCustomAdvanced')
+  if (samplers.length !== 1) return null
+  const s = samplers[0]
+  if (s.class_type === 'KSampler') return { positive: s.inputs.positive, negative: s.inputs.negative }
+  // SamplerCustomAdvanced: o texto chega pelo guia (CFGGuider tem positivo e negativo; BasicGuider só condicionamento).
+  const guider = isLink(s.inputs.guider) ? prompt[/** @type {[string, number]} */ (s.inputs.guider)[0]] : null
+  if (!guider) return null
+  return { positive: guider.inputs.positive ?? guider.inputs.conditioning, negative: guider.inputs.negative }
+}
+
+/**
+ * Põe um valor num campo; se o campo vem ligado a um nó de valor (PrimitiveInt, PrimitiveStringMultiline...), muda o valor lá.
+ * Texto montado por StringConcatenate: o texto do usuário é a segunda parte (a primeira é a instrução fixa do modelo).
+ * cut: se a origem calcula o valor (ResolutionSelector), a ligação é trocada pelo valor fixo.
+ * @param {Prompt} prompt @param {Record<string, unknown>} inputs @param {string} key @param {unknown} value @param {boolean} [cut]
+ * @returns {boolean}
+ */
+function put(prompt, inputs, key, value, cut = false) {
+  const v = inputs[key]
+  if (!isLink(v)) return (inputs[key] = value), true
+  const src = prompt[/** @type {[string, number]} */ (v)[0]]
+  if (src && 'value' in src.inputs) return put(prompt, src.inputs, 'value', value, cut)
+  if (src?.class_type === 'StringConcatenate') return put(prompt, src.inputs, 'string_b', value, cut)
+  if (cut) return (inputs[key] = value), true
+  return false
+}
+
+/** Texto de um nó de texto (CLIPTextEncode, ou o do Flux 1, que tem dois campos). @param {Prompt} prompt @param {any} node @param {string} text */
+const putText = (prompt, node, text) =>
+  'text' in node.inputs ? put(prompt, node.inputs, 'text', text) : put(prompt, node.inputs, 'clip_l', text) && put(prompt, node.inputs, 't5xxl', text)
+
+/**
+ * Troca valores fixos (não ligados) de um campo em todos os nós.
+ * @param {Prompt} prompt @param {string[]} names @param {unknown} value @returns {number} quantos trocou
+ */
+function setAll(prompt, names, value) {
+  let n = 0
+  for (const node of Object.values(prompt)) {
+    for (const k of names) if (k in node.inputs && !isLink(node.inputs[k])) (node.inputs[k] = value), n++
+  }
+  return n
+}
+
+/**
+ * @typedef {{ prompt: string, negative?: string, width: number, height: number, batch: number, seed: number,
+ *   image?: string | null, strength?: number }} ImageParams
+ */
+
+/**
+ * Ajusta um pedido de imagem já montado (fluxo pronto ou checkpoint): texto, tamanho, lote, seed e imagem de entrada.
+ * Imagem de entrada: ela é redimensionada, vira latente pelo próprio VAE do modelo e a força vira o "denoise".
+ * @param {Prompt} prompt @param {Catalog} catalog @param {ImageParams} p
+ * @returns {{ prompt: Prompt, negative: boolean }}
+ */
+export function adjustImage(prompt, catalog, p) {
+  const s = samplerOf(prompt)
+  const positive = s && textNode(prompt, catalog, s.positive)
+  const simple = 'Este modelo não funciona no modo simples. Abra o fluxo dele na aba Fluxo.'
+  if (!positive || !putText(prompt, positive, p.prompt)) throw new Error(simple)
+  // Negativo só quando é um texto próprio (alguns modelos zeram o positivo em vez de usar texto negativo).
+  const negative = textNode(prompt, catalog, s.negative)
+  const hasNegative = !!negative && negative !== positive
+  if (hasNegative && p.negative?.trim()) putText(prompt, negative, p.negative)
+
+  const latents = Object.entries(prompt).filter(([, n]) => n.class_type.startsWith('Empty') && 'batch_size' in n.inputs && 'width' in n.inputs)
+  if (latents.length !== 1) throw new Error(simple)
+  const [latentId, latent] = latents[0]
+  // Tamanho em todo nó que o usa (latente, agendadores que dependem da resolução).
+  for (const node of Object.values(prompt)) {
+    if ('width' in node.inputs && 'height' in node.inputs && node.class_type !== 'ImageScale') {
+      put(prompt, node.inputs, 'width', p.width, true)
+      put(prompt, node.inputs, 'height', p.height, true)
+    }
+  }
+  put(prompt, latent.inputs, 'batch_size', p.batch, true)
+  setAll(prompt, ['seed', 'noise_seed'], p.seed)
+  for (const node of Object.values(prompt)) if (node.class_type === 'SaveImage') node.inputs.filename_prefix = 'Frames'
+
+  if (p.image) {
+    const decode = Object.values(prompt).find(n => n.class_type === 'VAEDecode' && isLink(n.inputs.vae))
+    const strength = Math.min(1, Math.max(0.05, p.strength ?? 0.6))
+    if (!decode || !setAll(prompt, ['denoise'], strength)) throw new Error('Este modelo não aceita imagem de entrada no modo simples.')
+    prompt.frames_in = { class_type: 'LoadImage', inputs: { image: p.image } }
+    prompt.frames_scale = { class_type: 'ImageScale', inputs: { image: ['frames_in', 0], upscale_method: 'lanczos', width: p.width, height: p.height, crop: 'center' } }
+    prompt.frames_enc = { class_type: 'VAEEncode', inputs: { pixels: ['frames_scale', 0], vae: decode.inputs.vae } }
+    let source = ['frames_enc', 0]
+    if (p.batch > 1) {
+      prompt.frames_batch = { class_type: 'RepeatLatentBatch', inputs: { samples: source, amount: p.batch } }
+      source = ['frames_batch', 0]
+    }
+    // Quem lia o latente vazio passa a ler a imagem codificada.
+    for (const node of Object.values(prompt)) {
+      for (const [k, v] of Object.entries(node.inputs)) if (isLink(v) && /** @type {any[]} */ (v)[0] === latentId) node.inputs[k] = source
+    }
+    delete prompt[latentId]
+  }
+  return { prompt, negative: hasNegative }
+}
+
+/**
+ * Monta o pedido de imagem a partir de um fluxo pronto.
+ * @param {any} template fluxo pronto (.json do editor) @param {Record<string, any>} objectInfo @param {ImageParams} p
+ */
+export function imagePrompt(template, objectInfo, p) {
+  const catalog = parseCatalog(objectInfo)
+  const { nodes, edges } = importFlow(template, catalog)
+  const { prompt, errors } = toPrompt(nodes, edges, catalog)
+  if (Object.keys(errors).length) throw new Error(`O fluxo deste modelo não abre: ${Object.values(errors)[0]}`)
+  const out = adjustImage(prompt, catalog, p)
+  // Passos do fluxo (fixos ou vindos de um nó de valor); 0 quando o fluxo calcula (a tela não mostra).
+  const resolve = (/** @type {unknown} */ v) => (isLink(v) ? out.prompt[/** @type {[string, number]} */ (v)[0]]?.inputs.value : v)
+  const steps = Object.values(out.prompt).map(n => resolve(n.inputs.steps)).find(v => typeof v === 'number')
+  return { ...out, steps: Number(steps ?? 0) }
+}

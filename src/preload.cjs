@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('api', {
   openFlow: call('frames:flow-open'),
   templates: call('frames:templates'),
   videoStatus: call('frames:video-status'),
+  imageModels: call('frames:image-models'),
+  setMemory: call('frames:set-memory'),
   generateVideo: call('frames:generate-video'),
   uploadImage: call('frames:upload-image'),
   entryGraph: call('frames:entry-graph'),
