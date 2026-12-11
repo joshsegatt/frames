@@ -42,7 +42,7 @@ try {
   const look = await js(`(() => {
     const navIcons = [...document.querySelectorAll('.nav-item svg, .app > .top svg')]
     const cards = [...document.querySelectorAll('.cards .card')].map(c => c.getBoundingClientRect())
-    return { icones: navIcons.length, phosphor: navIcons.filter(s => s.getAttribute('viewBox') === '0 0 256 256').length, cards: cards.length, altos: cards.filter(r => r.height > r.width).length, transicao: getComputedStyle(document.querySelector('.work')).viewTransitionName }
+    return { icones: navIcons.length, phosphor: navIcons.filter(s => s.getAttribute('viewBox') === '0 0 256 256').length, cards: cards.length, altos: cards.filter(r => r.height > r.width).length, transicao: (() => { document.documentElement.dataset.vt = 'page'; const n = getComputedStyle(document.querySelector('.work')).viewTransitionName; delete document.documentElement.dataset.vt; return n })() }
   })()`)
   await js(`document.querySelector('.starts').scrollIntoView({ block: 'center' })`)
   await sleep(500)

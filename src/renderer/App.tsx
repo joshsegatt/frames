@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import {
   CaretDown,
   Check,
@@ -147,9 +147,17 @@ function Thumb({ e, style }: { e: Entry; style?: CSSProperties }) {
 
 // Troca de tela com transição do próprio navegador (some sozinha quando o movimento está reduzido).
 const transition = (fn: () => void) => {
-  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown }
-  if (doc.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) doc.startViewTransition(fn)
-  else fn()
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } }
+  if (doc.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) return doc.startViewTransition(fn)
+  fn()
+}
+// Troca de tela: só ela anima a área de trabalho inteira (styles.css, [data-vt='page']); trocar de resultado usa a revelação própria.
+const pageTransition = (fn: () => void) => {
+  const root = document.documentElement
+  root.dataset.vt = 'page'
+  const vt = transition(fn)
+  if (vt) vt.finished.finally(() => delete root.dataset.vt)
+  else delete root.dataset.vt
 }
 
 // Ícones: uma família só (Phosphor, duotone). A camada suave do duotone ganha o laranja nos itens ativos (styles.css).
@@ -364,7 +372,7 @@ export function App() {
     return () => clearInterval(timer)
   }, [busy])
 
-  const go = (next: View) => transition(() => setView(next))
+  const go = (next: View) => pageTransition(() => setView(next))
   // Funções estáveis para o editor de nós: prévia ou rodapé que mudam aqui não redesenham o editor.
   const clearIncoming = useCallback(() => setIncoming(null), [])
   const needExtension = useCallback((id: string) => {
@@ -1391,7 +1399,9 @@ export function App() {
                           Variação
                         </button>
                         <button className="btn small" aria-pressed={!!current.fav} onClick={() => toggleFav(current)}>
-                          <Icon size={15}>{icons.star}</Icon>
+                          <Icon size={15} weight={current.fav ? 'fill' : 'duotone'}>
+                            {icons.star}
+                          </Icon>
                           {current.fav ? 'Favorita' : 'Favoritar'}
                         </button>
                         <button className="btn small" onClick={() => useSettings(current)} title="Devolve ao painel tudo o que fez este resultado">

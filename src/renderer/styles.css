@@ -953,7 +953,9 @@ h2 {
   padding: 4px 2px 16px;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
-  scrollbar-width: none;
+  /* Barra fina e discreta: com mouse comum, é por ela que se chega aos últimos cards. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--s3) transparent;
 }
 .card {
   position: relative;
@@ -1986,7 +1988,7 @@ input[type='range']::-webkit-slider-thumb {
 }
 
 /* Troca de tela: só a área de trabalho anima (sai rápido, entra subindo e saindo do desfoque). */
-.work {
+[data-vt='page'] .work {
   view-transition-name: work;
 }
 ::view-transition-old(root),

@@ -63,6 +63,12 @@ export function Templates({ boot, onUse, onNodes, onExtension }: Props) {
     for (const t of list ?? []) c[t.objective] = (c[t.objective] ?? 0) + 1
     return c
   }, [list])
+  // Capa de cada objetivo: o primeiro fluxo dele que tem imagem.
+  const covers = useMemo(() => {
+    const c: Record<string, string | undefined> = {}
+    for (const o of OBJECTIVES) c[o.key] = (list ?? []).find(t => (!o.key || t.objective === o.key) && t.thumb)?.thumb ?? undefined
+    return c
+  }, [list])
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
     const filtered = (list ?? []).filter(
@@ -85,9 +91,8 @@ export function Templates({ boot, onUse, onNodes, onExtension }: Props) {
 
   const fitting = (list ?? []).filter(t => fit(t)?.level === 'ok').length
   // Vitrine: até 3 fluxos já baixados que abrem no modo simples, em capa grande (só sem busca nem filtro).
-  const featured = !query && !objective ? (list ?? []).filter(t => t.app && t.thumb && t.models.every(m => m.installed)).slice(0, 3) : []
-  // Capa de cada objetivo: o primeiro fluxo dele que tem imagem.
-  const cover = (key: Template['objective'] | '') => (list ?? []).find(t => (!key || t.objective === key) && t.thumb)?.thumb ?? undefined
+  // Sai do que já passou pelos filtros, e só o que cabe na placa (sem modelo para baixar, sempre cabe).
+  const featured = !query && !objective ? shown.filter(t => t.app && t.thumb && t.models.every(m => m.installed) && (fit(t)?.level ?? 'ok') === 'ok').slice(0, 3) : []
   return (
     <section className="page templates">
       <header>
@@ -109,7 +114,7 @@ export function Templates({ boot, onUse, onNodes, onExtension }: Props) {
       <div className="chips" role="group" aria-label="Objetivo">
         {OBJECTIVES.map(o => (
           <button key={o.key || 'todos'} aria-pressed={objective === o.key} onClick={() => setObjective(o.key)}>
-            {cover(o.key) && <img className="chip-thumb" src={cover(o.key)} alt="" />}
+            {covers[o.key] && <img className="chip-thumb" src={covers[o.key]} alt="" />}
             {o.label} <span className="chip-count">{counts[o.key] ?? 0}</span>
           </button>
         ))}
