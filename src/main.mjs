@@ -1040,6 +1040,11 @@ handle('frames:model-files', async () => {
   const images = all.filter(t => IMAGE_TEMPLATES.includes(t.name))
   const have = await installed(all.flatMap(t => t.models.map(m => m.directory)))
   const ready = (/** @type {Template} */ t) => t.models.every(m => have.get(m.directory)?.has(m.name))
+  // O motor trata unet como diffusion_models e clip como text_encoders: mesma pasta para comparar.
+  const same = (/** @type {string} */ a, /** @type {string} */ b) => {
+    const norm = (/** @type {string} */ d) => (/** @type {Record<string, string>} */ ({ unet: 'diffusion_models', clip: 'text_encoders' }))[d] ?? d
+    return norm(a) === norm(b)
+  }
   const out = []
   for (const folder of MODEL_FOLDERS) {
     const res = await fetch(`${engine.url}/models/${encodeURIComponent(folder)}`)
@@ -1048,7 +1053,7 @@ handle('frames:model-files', async () => {
       const found = modelDirs(folder).map(d => ({ ...d, file: path.join(d.dir, name) })).find(d => existsSync(d.file))
       const base = path.basename(name)
       const tpl = images.find(t => t.models.some(m => m.name === base))
-      const users = all.filter(t => t.models.some(m => m.name === base))
+      const users = all.filter(t => t.models.some(m => m.name === base && same(m.directory, folder)))
       const main = tpl && folder !== 'text_encoders' && folder !== 'vae'
       out.push({
         folder,

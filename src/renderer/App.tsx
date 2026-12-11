@@ -69,10 +69,12 @@ const modelLabel = (m: string) => (/\.(safetensors|ckpt|gguf)$/i.test(m) ? model
 // Nome de uma miniatura para o leitor de tela: começo do texto e quando foi gerada (várias têm o mesmo texto).
 const thumbName = (e: Entry) => {
   const d = new Date(e.at)
+  const what = e.prompt.slice(0, 60) || (e.kind === 'video' ? 'Vídeo' : 'Imagem')
+  if (!e.at || Number.isNaN(d.getTime())) return what // entrada antiga sem data
   const today = d.toDateString() === new Date().toDateString()
   const time = { hour: '2-digit', minute: '2-digit', second: '2-digit' } as const
   const when = d.toLocaleString('pt-BR', today ? time : { day: '2-digit', month: '2-digit', ...time })
-  return `${e.prompt.slice(0, 60) || (e.kind === 'video' ? 'Vídeo' : 'Imagem')}, ${today ? 'hoje às ' : ''}${when}`
+  return `${what}, ${today ? 'hoje às ' : ''}${when}`
 }
 // Nomes de uma lista de miniaturas, sem repetidos (imagens do mesmo lote saem no mesmo segundo): a segunda ganha "2", e assim por diante.
 const thumbNames = (list: Entry[]) => {
@@ -281,6 +283,12 @@ export function App() {
   const [appImages, setAppImages] = useState<Record<string, { url: string; bytes: Uint8Array | null; name: string }>>({})
   const [appFormat, setAppFormat] = useState('1:1')
   const [appSeconds, setAppSeconds] = useState(3)
+  // "Pronto" já foi dito: sai da linha de status para não ser repetido ao voltar à tela.
+  useEffect(() => {
+    if (!announce) return
+    const t = setTimeout(() => setAnnounce(''), 5000)
+    return () => clearTimeout(t)
+  }, [announce])
   // "Cancelado." é só um aviso: some sozinho para não ficar sobre o resultado.
   useEffect(() => {
     if (error !== CANCELED) return
@@ -295,6 +303,8 @@ export function App() {
   // Trocou o resultado na tela: a confirmação de excluir era do anterior.
   useEffect(() => setConfirmTrash(false), [current?.file])
   const narrow = useNarrow()
+  // Aba Vídeo sem o modelo e sem vídeo escolhido: o aviso de baixar toma a tela (não há campo de texto).
+  const videoGate = isVideo && !appActive && !videoStatus?.ready && !shown.video
   const showPanel = view === 'image' || (isVideo && (appActive || !!videoStatus?.ready))
   // Janela estreita: o painel entra na área principal, embaixo do campo de texto, e a lateral fica só com ícones.
   const panelBeside = showPanel && !narrow
@@ -680,6 +690,8 @@ export function App() {
   }
 
   const favorites = history.filter(e => e.fav)
+  const favNames = thumbNames(favorites.slice(0, 4))
+  const recentNames = thumbNames(history.slice(0, 8))
   const thumbFor = (m: string) => {
     if (m.startsWith(TPL)) return `frames://template/${encodeURIComponent(`${m.slice(TPL.length)}-1.webp`)}`
     const made = history.find(e => e.model === m)
@@ -1139,7 +1151,7 @@ export function App() {
 
   return (
     <div className="app" data-view={view} data-panel={panelBeside || undefined}>
-      {(view === 'image' || view === 'video') && boot && (
+      {(view === 'image' || view === 'video') && boot && !videoGate && (
         // Primeira parada do Tab: vai direto ao campo de texto sem passar pela lateral.
         <button className="skip" onClick={() => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()}>
           Pular para o campo de texto
@@ -1188,8 +1200,8 @@ export function App() {
             <p className="side-list-title" aria-hidden="true">
               Favoritos
             </p>
-            {favorites.slice(0, 4).map((e, i, list) => (
-              <button key={e.file} onClick={() => open(e)} title={e.prompt} aria-label={thumbNames(list)[i]}>
+            {favorites.slice(0, 4).map((e, i) => (
+              <button key={e.file} onClick={() => open(e)} title={e.prompt} aria-label={favNames[i]}>
                 <Thumb e={e} />
                 <span>{e.prompt}</span>
               </button>
@@ -1244,7 +1256,7 @@ export function App() {
           />
         ) : view === 'templates' ? (
           <Templates boot={boot} onUse={openApp} onNodes={openTemplate} onExtension={needExtension} />
-        ) : isVideo && !appActive && !videoStatus?.ready && !shown.video ? (
+        ) : videoGate ? (
           <div className="notice art">
             <Galaxy />
             {!videoStatus ? (
@@ -1528,9 +1540,9 @@ export function App() {
                   <button className="link" onClick={() => go('history')}>Ver tudo</button>
                 </header>
                 <ul className="grid">
-                  {history.slice(0, 8).map((e, i, list) => (
+                  {history.slice(0, 8).map((e, i) => (
                     <li key={e.file}>
-                      <button aria-pressed={current?.file === e.file} onClick={() => transition(() => open(e))} disabled={busy} title={e.prompt} aria-label={thumbNames(list)[i]}>
+                      <button aria-pressed={current?.file === e.file} onClick={() => transition(() => open(e))} disabled={busy} title={e.prompt} aria-label={recentNames[i]}>
                         <Thumb e={e} />
                       </button>
                     </li>
